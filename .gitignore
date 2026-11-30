@@ -1,0 +1,11 @@
+.env
+temp/
+output/
+__pycache__/
+*.pyc
+client_secret*.json
+token.json
+published_history.json
+qa_audit_log.json
+engine/dhaara_memory/
+thumbnail_learning.json

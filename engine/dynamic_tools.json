@@ -1,0 +1,14 @@
+[
+  {
+    "tool_name": "cricket_score",
+    "description": "Live cricket match score",
+    "mode": "web_search",
+    "installed_at": "2026-11-30 14:18:23"
+  },
+  {
+    "tool_name": "hindi_storyteller",
+    "description": "Moral & mythological Hindi stories",
+    "mode": "web_search",
+    "installed_at": "2026-11-30 14:35:07"
+  }
+]
