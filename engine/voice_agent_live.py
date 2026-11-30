@@ -19,6 +19,18 @@ import os
 import queue
 import re
 import subprocess
+
+if os.name == "nt":
+    _ORIG_POPEN = subprocess.Popen
+
+    class _NoWindowPopen(_ORIG_POPEN):
+        def __init__(self, *args, **kwargs):
+            flags = kwargs.get("creationflags", 0) or 0
+            if not (flags & 0x00000010):  # Keep explicit CREATE_NEW_CONSOLE if ever requested
+                kwargs["creationflags"] = flags | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            super().__init__(*args, **kwargs)
+
+    subprocess.Popen = _NoWindowPopen
 import sys
 import tempfile
 import threading
@@ -573,54 +585,74 @@ def pcm_to_wav_bytes(pcm_int16: np.ndarray, sample_rate: int = SAMPLE_RATE) -> b
     return buf.getvalue()
 
 
-def speak_hindi(text: str, voice: str = "hi-IN-SwaraNeural", barge_in_event: Optional[threading.Event] = None) -> None:
+def speak_hindi(text: str, voice: str = "Kore", barge_in_event: Optional[threading.Event] = None) -> None:
     """
-    Synthesize pure Hindi female voice using VideoCreator's Agent 4 pipeline directly
-    (Edge-TTS hi-IN-SwaraNeural + master_rj_asmr_audio warm mastering, zero API quota limits).
+    Synthesize expressive Hindi voice using Google AI Studio Gemini TTS Agent 4 ('Kore')
+    as primary, with Edge-TTS hi-IN-SwaraNeural + master_rj_asmr_audio only as fallback.
     """
     clean = (text or "").strip()
     if not clean:
         return
     with tempfile.TemporaryDirectory() as td:
-        mp3_path = os.path.join(td, "reply.mp3")
-        mastered_mp3 = os.path.join(td, "reply_mastered.mp3")
         wav_path = os.path.join(td, "reply.wav")
+        gemini_ok = False
 
-        import edge_tts
-        from engine.audio_mastering import master_rj_asmr_audio
-
-        last_err = None
-        for _ in range(2):
-            try:
-                async def _gen():
-                    comm = edge_tts.Communicate(clean[:1200], voice="hi-IN-SwaraNeural", rate="+0%", pitch="+0Hz")
-                    await comm.save(mp3_path)
-                asyncio.run(_gen())
-                if os.path.isfile(mp3_path) and os.path.getsize(mp3_path) > 500:
-                    break
-            except Exception as exc:
-                last_err = exc
-                time.sleep(0.25)
-
-        if not os.path.isfile(mp3_path) or os.path.getsize(mp3_path) < 500:
-            if last_err:
-                raise last_err
-            return
-
+        # 1. Primary: Google AI Studio Gemini TTS (Agent 4: Kore)
         try:
-            master_rj_asmr_audio(mp3_path, mastered_mp3, voice_speed=0.90, pitch_factor=1.00)
-            src_audio = mastered_mp3 if os.path.isfile(mastered_mp3) else mp3_path
-        except Exception:
-            src_audio = mp3_path
+            from engine.voice_gen import _synthesize_gemini_tts
 
-        ffmpeg_exe = _get_ffmpeg_executable()
-        subprocess.run(
-            [ffmpeg_exe, "-y", "-i", src_audio, "-ar", "24000", "-ac", "1", wav_path],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=20,
-            creationflags=_NO_WINDOW,
-        )
+            _synthesize_gemini_tts(
+                text=clean[:1200],
+                voice_name="Kore",
+                style_prompt="",
+                language="Hindi",
+                api_key=GEMINI_TTS_API_KEY,
+                out_wav_path=wav_path,
+            )
+            if os.path.isfile(wav_path) and os.path.getsize(wav_path) > 1000:
+                gemini_ok = True
+        except Exception as gem_exc:
+            print(f"[DHAARA TTS] Gemini Kore fallback triggered: {gem_exc}")
+
+        # 2. Fallback: Edge-TTS SwaraNeural + warm mastering (only if Gemini TTS fails)
+        if not gemini_ok:
+            mp3_path = os.path.join(td, "reply.mp3")
+            mastered_mp3 = os.path.join(td, "reply_mastered.mp3")
+            import edge_tts
+            from engine.audio_mastering import master_rj_asmr_audio
+
+            last_err = None
+            for _ in range(2):
+                try:
+                    async def _gen():
+                        comm = edge_tts.Communicate(clean[:1200], voice="hi-IN-SwaraNeural", rate="+0%", pitch="+0Hz")
+                        await comm.save(mp3_path)
+                    asyncio.run(_gen())
+                    if os.path.isfile(mp3_path) and os.path.getsize(mp3_path) > 500:
+                        break
+                except Exception as exc:
+                    last_err = exc
+                    time.sleep(0.25)
+
+            if not os.path.isfile(mp3_path) or os.path.getsize(mp3_path) < 500:
+                if last_err:
+                    raise last_err
+                return
+
+            try:
+                master_rj_asmr_audio(mp3_path, mastered_mp3, voice_speed=0.97, pitch_factor=1.00)
+                src_audio = mastered_mp3 if os.path.isfile(mastered_mp3) else mp3_path
+            except Exception:
+                src_audio = mp3_path
+
+            ffmpeg_exe = _get_ffmpeg_executable()
+            subprocess.run(
+                [ffmpeg_exe, "-y", "-i", src_audio, "-ar", "24000", "-ac", "1", wav_path],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=20,
+                creationflags=_NO_WINDOW,
+            )
 
         if not os.path.isfile(wav_path):
             return

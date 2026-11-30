@@ -58,7 +58,8 @@ def concat_audio_with_pauses(clip_paths: List[str], output_path: str, pause_sec:
     ])
 
     try:
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=90)
+        no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=90, creationflags=no_win)
         if res.returncode == 0 and os.path.exists(output_path) and os.path.getsize(output_path) > 0:
             return output_path
     except Exception:
@@ -125,12 +126,14 @@ def master_rj_asmr_audio(
     ]
 
     try:
+        no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
         result = subprocess.run(
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
             timeout=60,
+            creationflags=no_win,
         )
         if result.returncode == 0 and os.path.exists(temp_out) and os.path.getsize(temp_out) > 0:
             if overwrite_in_place:

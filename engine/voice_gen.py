@@ -92,21 +92,12 @@ def _synthesize_gemini_tts(
         raise ValueError("Gemini API key is required for Google AI Studio Gemini TTS.")
 
     tts_models = [
+        "gemini-3.8-flash-lite-tts",
         "gemini-2.5-flash-preview-tts",
         "gemini-3.1-flash-tts-preview",
         "gemini-3.8-flash-tts",
     ]
-    payload = {
-        "systemInstruction": {
-            "parts": [
-                {
-                    "text": (
-                        f"Read the user's {language} text naturally in a warm, expressive Indian storyteller voice. "
-                        "Never read instructions or voice labels aloud; speak ONLY the exact text provided."
-                    )
-                }
-            ]
-        },
+    base_payload = {
         "contents": [{"parts": [{"text": text}]}],
         "generationConfig": {
             "responseModalities": ["AUDIO"],
@@ -121,6 +112,18 @@ def _synthesize_gemini_tts(
     last_err = "Gemini TTS failed"
     for model in tts_models:
         try:
+            payload = dict(base_payload)
+            if model != "gemini-3.8-flash-lite-tts":
+                payload["systemInstruction"] = {
+                    "parts": [
+                        {
+                            "text": (
+                                f"Read the user's {language} text naturally in a warm, expressive Indian storyteller voice. "
+                                "Never read instructions or voice labels aloud; speak ONLY the exact text provided."
+                            )
+                        }
+                    ]
+                }
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
             resp = requests.post(url, params={"key": key}, json=payload, timeout=60)
             if resp.status_code == 200:
@@ -380,6 +383,7 @@ def _synthesize_windows_sapi_fallback(text: str, out_wav_path: str) -> bool:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=30,
+            creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0),
         )
         return res.returncode == 0 and os.path.exists(out_wav_path) and os.path.getsize(out_wav_path) > 0
     except Exception:
