@@ -772,6 +772,8 @@ class AlexaVoiceAgent:
         is_awake = bool(self.pending_action)
         if not has_wake and not is_awake:
             print(f"  [IGNORED — 'Dhaara' bolein] ({transcript})")
+            if self.hud:
+                self.hud.push_state("standby", 0.0, status_sub="IGNORED • 'Dhaara' बोलकर शुरू करें")
             return
 
         self.awake_until = 0.0
@@ -969,7 +971,7 @@ class AlexaVoiceAgent:
             for _ in range(12):
                 blk = audio_q.get()
                 calib.append(float(np.sqrt(np.mean(blk.astype(np.float32) ** 2))))
-            self.noise_floor = max(550.0, float(np.mean(calib)) * 3.5)
+            self.noise_floor = max(90.0, min(350.0, float(np.mean(calib)) * 4.5))
             speech_thresh = self.noise_floor
             print(f"  [MIC READY] Owner={self.owner_name} | Noise threshold={speech_thresh:.0f}.")
             self._speak(f"नमस्ते {self.owner_name} जी! मैं धारा हूँ। जब बात करनी हो तो धारा बोलकर शुरू करें।")
@@ -981,7 +983,7 @@ class AlexaVoiceAgent:
             frames_buf: List[np.ndarray] = []
             silence_blocks = 0
             max_silence_blocks = int(SILENCE_END_SEC / BLOCK_DURATION)
-            min_speech_blocks = int(0.75 / BLOCK_DURATION)
+            min_speech_blocks = int(0.45 / BLOCK_DURATION)
             max_utt_blocks = int(MAX_UTT_SEC / BLOCK_DURATION)
 
             try:
