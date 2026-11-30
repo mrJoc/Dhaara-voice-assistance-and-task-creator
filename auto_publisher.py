@@ -2,6 +2,20 @@ import argparse
 import datetime
 import os
 import shutil
+import subprocess
+
+if os.name == "nt":
+    _ORIG_POPEN = subprocess.Popen
+
+    class _NoWindowPopen(_ORIG_POPEN):
+        def __init__(self, *args, **kwargs):
+            flags = kwargs.get("creationflags", 0) or 0
+            if not (flags & 0x00000010):
+                kwargs["creationflags"] = flags | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            super().__init__(*args, **kwargs)
+
+    subprocess.Popen = _NoWindowPopen
+
 import config
 from engine.script_gen import generate_script_and_scenes
 from engine.voice_gen import _clean_tts_text, generate_voiceovers

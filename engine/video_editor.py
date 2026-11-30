@@ -209,6 +209,9 @@ def _write_hindi_ass_subtitles(
     is_vertical = height > width
     font_size = 54 if is_vertical else 46
     margin_v = 165 if is_vertical else 48
+    fonts_dir = os.path.join(config.BASE_DIR, "assets", "fonts")
+    has_noto = os.path.isfile(os.path.join(fonts_dir, "NotoSansDevanagari.ttf"))
+    font_name = "Noto Sans Devanagari" if has_noto else "Nirmala UI"
 
     header = (
         "[Script Info]\n"
@@ -220,8 +223,8 @@ def _write_hindi_ass_subtitles(
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Default,Nirmala UI,{font_size},&H0000D7FF,&H00FFFFFF,&H00000000,&HB0000000,"
-        f"-1,0,0,0,100,100,0.5,0,1,4,2,2,32,32,{margin_v},1\n\n"
+        f"Style: Default,{font_name},{font_size},&H0000D7FF,&H00FFFFFF,&H00000000,&H90000000,"
+        f"0,0,0,0,100,100,0,0,1,2.5,1.5,2,32,32,{margin_v},1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
@@ -261,13 +264,20 @@ def _burn_subtitles_ffmpeg(video_path: str, ass_path: str) -> None:
     ffmpeg_exe = _get_ffmpeg_executable()
     temp_out = video_path + ".subtmp.mp4"
     escaped_ass = ass_path.replace("\\", "/").replace(":", "\\:")
+    fonts_dir = os.path.join(config.BASE_DIR, "assets", "fonts")
+    if os.path.isdir(fonts_dir):
+        escaped_fonts = fonts_dir.replace("\\", "/").replace(":", "\\:")
+        vf_filter = f"subtitles='{escaped_ass}':fontsdir='{escaped_fonts}'"
+    else:
+        vf_filter = f"ass='{escaped_ass}'"
     cmd = [
         ffmpeg_exe, "-y", "-i", video_path,
-        "-vf", f"ass='{escaped_ass}'",
+        "-vf", vf_filter,
         "-c:v", "libx264", "-preset", "fast", "-c:a", "copy",
         temp_out,
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=300, creationflags=no_win)
     if res.returncode == 0 and os.path.exists(temp_out) and os.path.getsize(temp_out) > 50000:
         os.replace(temp_out, video_path)
     elif os.path.exists(temp_out):

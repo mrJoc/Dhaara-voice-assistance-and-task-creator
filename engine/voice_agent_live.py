@@ -676,9 +676,10 @@ class AlexaVoiceAgent:
         self.hud = hud
         self.neural = DhaaraNeuralCore()
         self._stop_requested = False
-        # Prefer fast flash-latest / flash-lite-latest first for low-latency live voice
+        # Prefer working low-latency lite models first so 429 quota limits are avoided
         discovered = _discover_gemini_models(GEMINI_API_KEY)
-        fast_first = [m for m in ("gemini-flash-lite-latest", "gemini-flash-latest") if m in discovered]
+        preferred = ("gemini-3.1-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-flash-lite-latest", "gemini-flash-latest")
+        fast_first = [m for m in preferred if m in discovered or m.startswith("gemini-3.1-flash-lite")]
         self.models = fast_first + [m for m in discovered if m not in fast_first]
         self.working_model: Optional[str] = None
         self.history: List[Dict[str, Any]] = []
