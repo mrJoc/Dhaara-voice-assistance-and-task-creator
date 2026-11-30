@@ -573,11 +573,10 @@ def pcm_to_wav_bytes(pcm_int16: np.ndarray, sample_rate: int = SAMPLE_RATE) -> b
     return buf.getvalue()
 
 
-def speak_hindi(text: str, voice: str = "Aoede", barge_in_event: Optional[threading.Event] = None) -> None:
+def speak_hindi(text: str, voice: str = "hi-IN-SwaraNeural", barge_in_event: Optional[threading.Event] = None) -> None:
     """
-    Synthesize realistic pure Hindi female voice:
-    1) Google AI Studio Gemini TTS: 'Aoede' -> Agent 4 'Kore' (uses GEMINI_TTS_API_KEY if set)
-    2) Exact VideoCreator Agent 4 pipeline (hi-IN-SwaraNeural + master_rj_asmr_audio) when quota hits 429
+    Synthesize pure Hindi female voice using VideoCreator's Agent 4 pipeline directly
+    (Edge-TTS hi-IN-SwaraNeural + master_rj_asmr_audio warm mastering, zero API quota limits).
     """
     clean = (text or "").strip()
     if not clean:
@@ -586,53 +585,42 @@ def speak_hindi(text: str, voice: str = "Aoede", barge_in_event: Optional[thread
         mp3_path = os.path.join(td, "reply.mp3")
         mastered_mp3 = os.path.join(td, "reply_mastered.mp3")
         wav_path = os.path.join(td, "reply.wav")
-        audio_ready = False
 
-        from engine.voice_gen import _synthesize_gemini_tts
-        for g_voice in ("Aoede", "Kore"):
-            try:
-                _synthesize_gemini_tts(
-                    clean[:900],
-                    voice_name=g_voice,
-                    style_prompt="expressive, natural, warm female voice",
-                    language="Hindi",
-                    api_key=GEMINI_TTS_API_KEY,
-                    out_wav_path=wav_path,
-                )
-                if os.path.isfile(wav_path) and os.path.getsize(wav_path) > 1000:
-                    audio_ready = True
-                    break
-            except Exception as exc:
-                if "429" in str(exc) or "quota" in str(exc).lower():
-                    break
+        import edge_tts
+        from engine.audio_mastering import master_rj_asmr_audio
 
-        if not audio_ready:
+        last_err = None
+        for _ in range(2):
             try:
-                import edge_tts
-                from engine.audio_mastering import master_rj_asmr_audio
                 async def _gen():
                     comm = edge_tts.Communicate(clean[:1200], voice="hi-IN-SwaraNeural", rate="+0%", pitch="+0Hz")
                     await comm.save(mp3_path)
                 asyncio.run(_gen())
-            except Exception:
-                return
+                if os.path.isfile(mp3_path) and os.path.getsize(mp3_path) > 500:
+                    break
+            except Exception as exc:
+                last_err = exc
+                time.sleep(0.25)
 
-            if not os.path.isfile(mp3_path) or os.path.getsize(mp3_path) < 500:
-                return
-            try:
-                master_rj_asmr_audio(mp3_path, mastered_mp3, voice_speed=0.90, pitch_factor=1.00)
-                src_audio = mastered_mp3 if os.path.isfile(mastered_mp3) else mp3_path
-            except Exception:
-                src_audio = mp3_path
+        if not os.path.isfile(mp3_path) or os.path.getsize(mp3_path) < 500:
+            if last_err:
+                raise last_err
+            return
 
-            ffmpeg_exe = _get_ffmpeg_executable()
-            subprocess.run(
-                [ffmpeg_exe, "-y", "-i", src_audio, "-ar", "24000", "-ac", "1", wav_path],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=20,
-                creationflags=_NO_WINDOW,
-            )
+        try:
+            master_rj_asmr_audio(mp3_path, mastered_mp3, voice_speed=0.90, pitch_factor=1.00)
+            src_audio = mastered_mp3 if os.path.isfile(mastered_mp3) else mp3_path
+        except Exception:
+            src_audio = mp3_path
+
+        ffmpeg_exe = _get_ffmpeg_executable()
+        subprocess.run(
+            [ffmpeg_exe, "-y", "-i", src_audio, "-ar", "24000", "-ac", "1", wav_path],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=20,
+            creationflags=_NO_WINDOW,
+        )
 
         if not os.path.isfile(wav_path):
             return
@@ -752,7 +740,11 @@ class AlexaVoiceAgent:
         try:
             data = self._ask_gemini(wav_bytes)
         except Exception as exc:
-            print(f"[DHAARA ERROR] {exc}")
+            err_msg = f"[DHAARA ERROR] {exc}"
+            print(err_msg)
+            if self.hud:
+                self.hud.push_log(err_msg)
+                self.hud.push_state("standby", 0.0, status_sub="ERROR • फिर से बोलें")
             return
 
         transcript = str(data.get("transcript") or "").strip()
@@ -927,10 +919,12 @@ class AlexaVoiceAgent:
         if self.hud:
             self.hud.push_state("speaking", 0.85, caption=text, status_sub="SPEAKING • धारा बोल रही है...")
         try:
-            speak_hindi(text, voice="Aoede", barge_in_event=self.barge_in)
+            speak_hindi(text, voice="hi-IN-SwaraNeural", barge_in_event=self.barge_in)
             time.sleep(0.45)
         except Exception as exc:
             print(f"[TTS WARN] {exc}")
+            if self.hud:
+                self.hud.push_log(f"[TTS WARN] {exc}")
         finally:
             _MUSIC_DUCKED = False
             self.is_speaking = False
