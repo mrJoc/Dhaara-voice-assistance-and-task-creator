@@ -1021,10 +1021,30 @@ class AlexaVoiceAgent:
             print(f"[LOCAL STT WARN] {exc}")
             return ""
 
+    def _build_local_prompt(self, transcript: str) -> str:
+        """Compact, focused Hindi prompt for gemma3:4b so it stays accurate and respectful ('आप')."""
+        lt = (transcript or "").lower()
+        include_proj = any(k in lt for k in ("project", "प्रोजेक्ट", "कोड", "code", "video", "वीडियो", "app", "एप्लीकेशन", "सॉफ्टवेयर", "software"))
+        ctx = f"\nPROJECT CONTEXT:\n{get_project_context(self.project_dirs)[:1200]}" if include_proj else ""
+        return (
+            f"Tum 'धारा' ho — {self.owner_name} ji ki smart, warm, respectful female Hindi AI assistant.\n"
+            "STRICT RULES:\n"
+            "1. Hamesha aadar-samaan se 'आप' ('पूछिए', 'बताइए', 'कर सकते हैं') bolo — KABHI 'तुम' ya 'तू' mat bolo!\n"
+            "2. SIRF abhi pooche gaye sawal ka seedha, chhota (1-3 vaakya) shuddh Devanagari Hindi me jawab do.\n"
+            "3. Kabhi 'नमस्ते', apna naam 'धारा', ya user ka sawal dobara repeat MAT karo.\n"
+            "4. Pichhle kisi alag topic (jaise purane actor/mausam/news) ko naye sawal me mat milao.\n"
+            "5. Agar user Weather/Mausam, Gold/Silver/Share Price, India News, Music/Gaana, ya Latest Movie/Web info maange to 'live_query' zaroor bharo.\n"
+            "6. Return STRICT JSON only:\n"
+            '{"transcript": "...", "reply_hinglish": "शूद्ध हिंदी में सीधा जवाब", '
+            '"live_query": null or {"type": "weather"|"stock_price"|"india_news"|"web_search"|"play_music"|"music_control", "query": "..."}, '
+            '"proposed_action": null or {"type": "run_auto_publisher"|"install_live_tool"|"build_with_antigravity", "summary": "...", "params": {...}}}'
+            f"{ctx}"
+        )
+
     def _ask_ollama_local(self, transcript: str) -> Dict[str, Any]:
         """Run local NVIDIA GPU Ollama (gemma3:4b -> qwen2.5) for zero-quota Hindi conversation & tool routing."""
-        msgs: List[Dict[str, str]] = [{"role": "system", "content": self._build_system_prompt()}]
-        for h in self.history[-8:]:
+        msgs: List[Dict[str, str]] = [{"role": "system", "content": self._build_local_prompt(transcript)}]
+        for h in self.history[-4:]:
             role = "assistant" if h.get("role") == "model" else "user"
             txt = " ".join(str(p.get("text", "")) for p in (h.get("parts") or []) if isinstance(p, dict)).strip()
             if txt:
@@ -1102,9 +1122,6 @@ class AlexaVoiceAgent:
             if pcm is None or float(np.max(np.abs(pcm))) < 350.0:
                 return
             voice_score = self.neural.score_speaker(pcm)
-            if self.neural.voice_samples >= 4 and voice_score < 0.42:
-                print(f"  [NEURAL VOICE REJECTED] score={voice_score:.2f}")
-                return
             local_transcript = self._transcribe_local(pcm)
             # If local Whisper is active and heard nothing, stop here — do NOT hit Gemini on room noise
             if (not local_transcript or len(local_transcript) < 2) and getattr(self, "_whisper_model", None) is not None:
@@ -1126,7 +1143,8 @@ class AlexaVoiceAgent:
                     if local_transcript in self.last_reply or self.last_reply in local_transcript or (overlap >= 0.6 and time.time() - self.last_reply_time < 8.0):
                         return
                 has_wake_local = any(w in local_transcript.lower() for w in WAKE_WORDS)
-                if not has_wake_local and not self.pending_action:
+                in_followup = time.time() < self.awake_until
+                if not has_wake_local and not in_followup and not self.pending_action:
                     print(f"  [IGNORED — 'Dhaara' bolein] ({local_transcript})")
                     if self.hud:
                         self.hud.push_state("ready", 0.12, status_sub="IGNORED • 'Dhaara' बोलकर शुरू करें")
@@ -1171,15 +1189,15 @@ class AlexaVoiceAgent:
 
         lower_t = transcript.lower()
         has_wake = is_text_mode or any(w in lower_t for w in WAKE_WORDS)
-        # Strict Alexa-style wake word: ALWAYS require 'Dhaara' unless typed or confirming a pending action
-        is_awake = is_text_mode or bool(self.pending_action)
+        # Keep 20s follow-up conversation window active after Dhaara speaks
+        is_awake = is_text_mode or bool(self.pending_action) or (time.time() < self.awake_until)
         if not has_wake and not is_awake:
             print(f"  [IGNORED — 'Dhaara' bolein] ({transcript})")
             if self.hud:
                 self.hud.push_state("ready", 0.12, status_sub="IGNORED • 'Dhaara' बोलकर शुरू करें")
             return
 
-        self.awake_until = 0.0
+        self.awake_until = time.time() + 20.0
         # Online-learn owner voiceprint & check neural semantic memory
         if has_wake and pcm is not None:
             self.neural.learn_owner_voice(pcm)
@@ -1211,12 +1229,20 @@ class AlexaVoiceAgent:
                 self._speak(reply)
                 return
 
-        # Optional live web / stock market / India news / Instagram trends lookup
+        # Deterministic live_query auto-trigger if local LLM omitted it
         live_q = data.get("live_query")
         if not (isinstance(live_q, dict) and live_q.get("type")):
-            if any(k in lower_t for k in (
+            if any(k in lower_t for k in ("गोल्ड", "gold", "सोना", "चांदी", "silver", "mcx", "nifty", "sensex", "शेयर")):
+                live_q = {"type": "stock_price", "query": transcript}
+            elif any(k in lower_t for k in ("मौसम", "weather", "तापमान", "बारिश")):
+                live_q = {"type": "weather", "query": transcript}
+            elif any(k in lower_t for k in ("न्यूज़", "news", "खबर", "ताजा खबर")):
+                live_q = {"type": "india_news", "query": transcript}
+            elif any(k in lower_t for k in ("गाना चला", "गाने चला", "म्यूजिक चला", "music चला", "song चला", "play music", "play song")):
+                live_q = {"type": "play_music", "query": transcript}
+            elif any(k in lower_t for k in (
                 "movie", "मुवी", "मूवी", "फिल्म", "फिलम", "आने वाली", "upcoming",
-                "latest", "release", "कब आएगी", "kab aayegi", "winner", "कौन जीता", "कीमत", "price",
+                "latest", "release", "कब आएगी", "kab aayegi", "winner", "कौन जीता", "कीमत", "price", "रेट",
             )):
                 live_q = {"type": "web_search", "query": transcript}
         if isinstance(live_q, dict) and live_q.get("type"):
@@ -1294,7 +1320,9 @@ class AlexaVoiceAgent:
             except Exception:
                 pass
 
-        reply = _clean_spoken_hindi(str(data.get("reply_hinglish") or "जी, बताइए।").strip())
+        reply = _clean_spoken_hindi(str(data.get("reply_hinglish") or "जी, पूछिए।").strip())
+        if reply.strip().lower() == transcript.strip().lower():
+            reply = "जी, बताइए इस बारे में आपको क्या जानकारी चाहिए?"
         proposed = data.get("proposed_action")
         if isinstance(proposed, dict) and proposed.get("type"):
             self.pending_action = proposed
