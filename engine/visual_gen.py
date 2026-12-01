@@ -439,6 +439,7 @@ def _fetch_script_matched_image(
     out_path: str,
     script_text: str = "",
     used_urls: Optional[Set[str]] = None,
+    visual_style: str = "2d_animation",
 ) -> str:
     keywords = _extract_search_keywords(prompt, max_words=4)
     place_query = _extract_place_query(script_text, prompt)
@@ -460,8 +461,10 @@ def _fetch_script_matched_image(
         )
     )
 
-    # 1. For real geographical places/states/countries ONLY (NEVER for myth/astrology/deities/trees)
-    if place_query and not is_sports_or_action and not is_myth_or_astro:
+    is_anim_mode = visual_style in ("2d_animation", "3d_animation")
+
+    # 1. For real geographical places/states/countries ONLY in cinematic_doc mode (NEVER in 2D/3D animation or myth/astro)
+    if place_query and not is_sports_or_action and not is_myth_or_astro and not is_anim_mode:
         if _fetch_wikimedia_image(place_query, width, height, scene_index, out_path, used_urls=used_urls):
             return out_path
         if _fetch_openverse_image(place_query, width, height, scene_index, out_path, used_urls=used_urls):
@@ -474,18 +477,26 @@ def _fetch_script_matched_image(
                     used_urls.add(map_key)
                 return out_path
 
-    # 2. For sports/action, try real Openverse action photos first
-    if is_sports_or_action:
+    # 2. For sports/action in documentary mode, try real Openverse action photos first
+    if is_sports_or_action and not is_anim_mode:
         sport_q = "football soccer stadium players match" if any(w in combined_lower for w in ("football", "soccer", "league", "goal", "munich", "lazio", "torino", "fc")) else keywords
         if _fetch_openverse_image(sport_q, width, height, scene_index, out_path, used_urls=used_urls):
             return out_path
 
-    art_prompt = prompt if "2d" in (prompt or "").lower() else f"2D animated illustration art style, rich vibrant cel-shaded storytelling artwork, {prompt}"
+    if visual_style == "3d_animation":
+        art_prompt = f"3D Pixar Unreal Engine stylized animated storytelling, volumetric lighting, {prompt}"
+    elif visual_style == "2d_animation":
+        art_prompt = prompt if "2d" in (prompt or "").lower() else f"2D cel-shaded animated illustration art style, rich vibrant storytelling artwork, {prompt}"
+    else:
+        art_prompt = f"cinematic dramatic storytelling artwork, rich lighting, {prompt}"
+
     # 3. Local ComfyUI AnimateDiff GPU video/art (always topic-matched, real moving animation!)
     try:
         if comfyui_client.is_comfyui_available():
             base_out = os.path.splitext(out_path)[0] + "_comfy"
-            c_media = comfyui_client.generate_video_for_scene(art_prompt, width, height, base_out, prefer_image_only=False)
+            c_media = comfyui_client.generate_video_for_scene(
+                prompt, width, height, base_out, prefer_image_only=False, visual_style=visual_style
+            )
             if c_media and os.path.exists(c_media):
                 if c_media.lower().endswith(".mp4"):
                     return c_media
@@ -525,6 +536,46 @@ def _fetch_script_matched_image(
     return out_path
 
 
+_STYLE_HISTORY_PATH = os.path.join(config.BASE_DIR, "engine", "visual_style_history.json")
+VISUAL_STYLES = ("2d_animation", "3d_animation", "cinematic_doc")
+
+
+def select_visual_style_for_script(scenes: List[dict]) -> str:
+    """Pick 2d_animation, 3d_animation, or cinematic_doc based on script content + non-repeating rotation."""
+    import json
+    last_style = ""
+    history = []
+    if os.path.isfile(_STYLE_HISTORY_PATH):
+        try:
+            loaded = json.loads(open(_STYLE_HISTORY_PATH, "r", encoding="utf-8").read())
+            if isinstance(loaded, list) and loaded:
+                history = loaded[-30:]
+                last_style = str(history[-1].get("visual_style") or "")
+        except Exception:
+            pass
+
+    full_txt = " ".join(
+        f"{s.get('script_text', '')} {s.get('visual_prompt', '')}" for s in (scenes or [])
+    ).lower()
+
+    if any(w in full_txt for w in ("महाभारत", "रामायण", "कृष्ण", "राम", "हनुमान", "कथा", "कहानी", "mahabharat", "ramayan", "story", "myth")):
+        preferred = ["2d_animation", "3d_animation", "cinematic_doc"]
+    elif any(w in full_txt for w in ("शनि", "ग्रह", "अंतरिक्ष", "ब्रह्मांड", "राहु", "planet", "saturn", "space", "cosmic", "galaxy")):
+        preferred = ["3d_animation", "2d_animation", "cinematic_doc"]
+    else:
+        preferred = ["cinematic_doc", "2d_animation", "3d_animation"]
+
+    chosen = next((st for st in preferred if st != last_style), preferred[0])
+    try:
+        history.append({"visual_style": chosen})
+        with open(_STYLE_HISTORY_PATH, "w", encoding="utf-8") as f:
+            json.dump(history, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+    print(f"  [Visual Style] Selected '{chosen}' (previous='{last_style or 'none'}')")
+    return chosen
+
+
 def generate_visuals(
     scenes: List[dict],
     video_format: str,
@@ -534,14 +585,14 @@ def generate_visuals(
 ) -> List[str]:
     """
     Generate or fetch unique, script-matched visual assets for each scene:
+    - Automatically rotates between 2d_animation, 3d_animation, and cinematic_doc matched to script
     - Never reuses the same clip/image URL in the same video
-    - Place/State/Country lookup -> OpenStreetMap Pin fallback if photo/video missing
-    - No-copyright motion graphics fallback from @Freevideobacks when stock video misses
     """
     os.makedirs(temp_dir, exist_ok=True)
     width, height = config.RESOLUTIONS[video_format]
     visual_paths: List[str] = []
     used_urls: Set[str] = set()
+    chosen_style = select_visual_style_for_script(scenes)
 
     use_comfy = "ComfyUI" in (visual_engine or "")
     use_pexels = "Pexels" in (visual_engine or "")
@@ -562,7 +613,7 @@ def generate_visuals(
 
         if use_comfy:
             base_out = os.path.join(temp_dir, f"scene_{idx + 1}")
-            actual_path = comfyui_client.generate_video_for_scene(prompt, width, height, base_out)
+            actual_path = comfyui_client.generate_video_for_scene(prompt, width, height, base_out, visual_style=chosen_style)
             visual_paths.append(actual_path)
         elif use_pexels:
             out_mp4 = os.path.join(temp_dir, f"scene_{idx + 1}.mp4")
@@ -570,13 +621,13 @@ def generate_visuals(
                 visual_paths.append(out_mp4)
             elif place_q:
                 out_jpg = os.path.join(temp_dir, f"scene_{idx + 1}.jpg")
-                actual_media = _fetch_script_matched_image(prompt, width, height, idx, out_jpg, script_text=script_txt, used_urls=used_urls)
+                actual_media = _fetch_script_matched_image(prompt, width, height, idx, out_jpg, script_text=script_txt, used_urls=used_urls, visual_style=chosen_style)
                 visual_paths.append(actual_media)
             elif _fetch_freevideobacks_motion(keywords, width, height, idx, out_mp4, used_urls=used_urls):
                 visual_paths.append(out_mp4)
             else:
                 out_jpg = os.path.join(temp_dir, f"scene_{idx + 1}.jpg")
-                actual_media = _fetch_script_matched_image(prompt, width, height, idx, out_jpg, script_text=script_txt, used_urls=used_urls)
+                actual_media = _fetch_script_matched_image(prompt, width, height, idx, out_jpg, script_text=script_txt, used_urls=used_urls, visual_style=chosen_style)
                 visual_paths.append(actual_media)
         else:
             combined_low = f"{prompt} {script_txt}".lower()
@@ -588,28 +639,17 @@ def generate_visuals(
                 )
             )
             if is_myth_story:
-                myth_prompt = (
-                    "2D Indian mythological animation illustration art, rich warm golden lighting, "
-                    "expressive epic storytelling artwork, " + prompt
-                )
                 out_path = os.path.join(temp_dir, f"scene_{idx + 1}.jpg")
-                actual_media = _fetch_script_matched_image(myth_prompt, width, height, idx, out_path, script_text=script_txt, used_urls=used_urls)
+                actual_media = _fetch_script_matched_image(prompt, width, height, idx, out_path, script_text=script_txt, used_urls=used_urls, visual_style=chosen_style)
                 visual_paths.append(actual_media)
                 continue
 
             out_mp4 = os.path.join(temp_dir, f"scene_{idx + 1}.mp4")
-            if coverr_key and _fetch_coverr_video(keywords, coverr_key, width, height, idx, out_mp4, used_urls=used_urls):
+            if chosen_style == "cinematic_doc" and coverr_key and _fetch_coverr_video(keywords, coverr_key, width, height, idx, out_mp4, used_urls=used_urls):
                 visual_paths.append(out_mp4)
                 continue
-            # Route all storytelling/historical/archaeological/mystery scenes through ComfyUI AnimateDiff -> 2D Animated Art
-            # (Never inject unrelated Freevideobacks stock clips when a specific subject like archaeology/temples is described)
-            story_prompt = (
-                prompt
-                if "2d" in (prompt or "").lower()
-                else f"2D animated storytelling illustration art, cinematic lighting, highly detailed scene matching: {prompt}"
-            )
             out_path = os.path.join(temp_dir, f"scene_{idx + 1}.jpg")
-            actual_media = _fetch_script_matched_image(story_prompt, width, height, idx, out_path, script_text=script_txt, used_urls=used_urls)
+            actual_media = _fetch_script_matched_image(prompt, width, height, idx, out_path, script_text=script_txt, used_urls=used_urls, visual_style=chosen_style)
             visual_paths.append(actual_media)
 
     return visual_paths

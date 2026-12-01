@@ -76,9 +76,27 @@ def _has_vhs_video_combine() -> bool:
         return False
 
 
-def _build_animatediff_video_workflow(prompt_text: str, width: int, height: int, ckpt_name: str, motion_model: str) -> dict:
+def _style_prompts(visual_style: str, prompt_text: str) -> tuple:
+    """Return (positive_prompt, negative_prompt) tuned for 2d_animation, 3d_animation, or cinematic_doc."""
+    st = (visual_style or "2d_animation").strip().lower()
+    if st == "2d_animation":
+        pos = f"2D cel-shaded anime cartoon illustration, vibrant hand-drawn Indian 2D animation art, clean linework, dynamic motion, {prompt_text}"
+        neg = "photorealistic, real photo, 3d render, live action, blurry, low quality, distorted, watermark, text, ugly"
+    elif st == "3d_animation":
+        pos = f"3D Pixar Unreal Engine stylized animated storytelling, expressive 3D characters, volumetric lighting, dynamic motion, {prompt_text}"
+        neg = "2d flat, sketch, lineart, blurry, low quality, distorted, watermark, text, ugly"
+    else:
+        pos = f"masterpiece, best quality, dynamic motion, dramatic cinematic lighting, rich colors, {prompt_text}"
+        neg = "static, blurry, low quality, distorted, watermark, text, ugly"
+    return pos, neg
+
+
+def _build_animatediff_video_workflow(
+    prompt_text: str, width: int, height: int, ckpt_name: str, motion_model: str, visual_style: str = "2d_animation"
+) -> dict:
     # Fast, crisp 16-frame 8GB-VRAM-safe resolution (multiples of 8)
     w, h = (512, 288) if width >= height else (288, 512)
+    pos_txt, neg_txt = _style_prompts(visual_style, prompt_text)
     return {
         "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt_name}},
         "10": {
@@ -92,11 +110,11 @@ def _build_animatediff_video_workflow(prompt_text: str, width: int, height: int,
         "5": {"class_type": "EmptyLatentImage", "inputs": {"width": w, "height": h, "batch_size": 16}},
         "6": {
             "class_type": "CLIPTextEncode",
-            "inputs": {"text": f"masterpiece, best quality, dynamic motion, cinematic lighting, {prompt_text}", "clip": ["4", 1]},
+            "inputs": {"text": pos_txt, "clip": ["4", 1]},
         },
         "7": {
             "class_type": "CLIPTextEncode",
-            "inputs": {"text": "static, blurry, low quality, distorted, watermark, text, ugly", "clip": ["4", 1]},
+            "inputs": {"text": neg_txt, "clip": ["4", 1]},
         },
         "3": {
             "class_type": "KSampler",
@@ -129,11 +147,12 @@ def _build_animatediff_video_workflow(prompt_text: str, width: int, height: int,
     }
 
 
-def _build_default_sd_workflow(prompt_text: str, width: int, height: int, ckpt_name: str) -> dict:
+def _build_default_sd_workflow(prompt_text: str, width: int, height: int, ckpt_name: str, visual_style: str = "2d_animation") -> dict:
     if "xl" in ckpt_name.lower():
         w, h = (1024, 576) if width > height else (576, 1024)
     else:
         w, h = (768, 432) if width > height else (432, 768)
+    pos_txt, neg_txt = _style_prompts(visual_style, prompt_text)
 
     return {
         "3": {
@@ -153,8 +172,8 @@ def _build_default_sd_workflow(prompt_text: str, width: int, height: int, ckpt_n
         },
         "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt_name}},
         "5": {"class_type": "EmptyLatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}},
-        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": f"photorealistic, ultra detailed, dramatic rim lighting, vibrant rich colors, sharp focus, 8k, {prompt_text}", "clip": ["4", 1]}},
-        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": "blurry, low quality, dark muddy shadows, underexposed, deformed face, disfigured, bad anatomy, extra limbs, ugly, watermark, text, signature, logo", "clip": ["4", 1]}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": pos_txt, "clip": ["4", 1]}},
+        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": neg_txt, "clip": ["4", 1]}},
         "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
         "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "VideoCreator", "images": ["8", 0]}},
     }
@@ -167,6 +186,7 @@ def generate_video_for_scene(
     output_base_path: str,
     timeout_seconds: int = 360,
     prefer_image_only: bool = False,
+    visual_style: str = "2d_animation",
 ) -> str:
     """
     Submit a prompt to local ComfyUI (/prompt), poll /history/{prompt_id},
@@ -190,9 +210,9 @@ def generate_video_for_scene(
             )
         ad_models = _get_animatediff_models() if not prefer_image_only else []
         if not prefer_image_only and ad_models and _has_vhs_video_combine():
-            workflow = _build_animatediff_video_workflow(visual_prompt, width, height, ckpts[0], ad_models[0])
+            workflow = _build_animatediff_video_workflow(visual_prompt, width, height, ckpts[0], ad_models[0], visual_style=visual_style)
         else:
-            workflow = _build_default_sd_workflow(visual_prompt, width, height, ckpts[0])
+            workflow = _build_default_sd_workflow(visual_prompt, width, height, ckpts[0], visual_style=visual_style)
 
     client_id = str(uuid.uuid4())
     payload = {"prompt": workflow, "client_id": client_id}
