@@ -78,7 +78,7 @@ MAX_UTT_SEC = 18.0
 
 CONFIRM_WORDS = {"haan", "han", "yes", "kar do", "karo", "proceed", "confirm", "bilkul", "theek hai", "ok", "okay", "हाँ", "हां", "कर दो"}
 CANCEL_WORDS = {"nahi", "naa", "no", "cancel", "rok do", "mat karo", "band karo", "नहीं", "मत करो"}
-WAKE_WORDS = {"dhaara", "dhara", "dara", "thara", "धारा", "धरा", "दारा", "तारा"}
+WAKE_WORDS = {"dhaara", "dhara", "dara", "thara", "tara", "धारा", "धरा", "दारा", "तारा", "ताड़ा", "ताडा"}
 
 
 def _clean_spoken_hindi(text: str) -> str:
@@ -883,7 +883,7 @@ class AlexaVoiceAgent:
             "2. Thoda light humor, natural reactions ('अरे वाह!', 'सच कहूँ तो...') aur jab user shayari, joke, ya mausam pooche to dil se pyaari Hindi shayari ya mazedar andaaz me jawab do.\n"
             "3. IMPORTANT: Startup greeting 'नमस्ते' pehle hi ho chuki hai — ab kisi bhi jawab me 'नमस्ते' dobara MAT bolo. Seedha baat karo.\n"
             "4. NEVER say 'Done', 'ModuleNotFoundError', 'Traceback', file paths (A:\\...), .py file names, or module names in 'reply_hinglish'. Agar koi cheez na mile ya error aaye to pyaar se bolo: 'मुझे माफ़ कीजिए, यह अभी नहीं मिल पा रहा है। चलिए हम फिर से कोशिश करते हैं।'\n"
-            "5. Jawab chhota aur engaging rakho (1-3 vaakya). Agar user Mausam/Weather, Share Market, India News, Instagram Trends, Music/Songs (90s/Bollywood/Artist/Mood), ya Music Control (pause/resume/stop/next/volume) maange to 'live_query' bharo!\n"
+            "5. Jawab chhota aur engaging rakho (1-3 vaakya). Voice-to-text (STT) kabhi-kabhi Hindi shabd thoda alag likh sakta hai (jaise 'नुटन के तीन नीम/लोग' = 'न्यूटन के तीन नियम', 'शीर मर्किट' = 'शेयर मार्केट', 'दारा/ताड़ा' = 'धारा') — sandarbh se sahi matlab samajh kar seedha sahi jawab do, kabhi 'samajh nahi aa raha' mat bolo! Agar user Mausam/Weather, Share Market, India News, Instagram Trends, Music/Songs (90s/Bollywood/Artist/Mood), ya Music Control (pause/resume/stop/next/volume) maange to 'live_query' bharo!\n"
             "6. MISSING TOOL AUTO-OFFER: Mausam (weather), Share Market (stock_price), India News (india_news), Gaane/Music (play_music/music_control), aur Web Search (web_search) PEHLE SE BUILT-IN HAIN — inke liye hamesha 'live_query' bharo aur KABHI 'install_live_tool' mat bhejna! Normal GK/Science/History sawal (jaise Newton ke laws, kahani) ka jawab seedha 'reply_hinglish' me do. 'install_live_tool' SIRF tabhi bhejo jab user khud bole 'naya tool install karo'.\n"
             "7. SAFETY & CONFIRMATION GATE: Tum project ke core code files ko kabhi edit/delete nahi kar sakti. Sirf extensions/live tools ('install_live_tool'), YouTube video batch ('run_auto_publisher'), ya naya software project Antigravity se banwana ('build_with_antigravity') chala sakti ho, wo bhi pehle poochh kar: 'मैं यह काम करने वाली हूँ। क्या मैं आगे बढ़ूँ?'\n"
             "8. PROJECT BRAINSTORMING & ANTIGRAVITY HANDOFF: Jab user kisi naye software/app (E-Commerce, School Management, CRM, SaaS, etc.) ke plan, usefulness, pros & cons, ya marketing ideas par baat kare, to ek smart Product & Marketing Partner ki tarah Hindi me detail me discuss karo. Jab user final permission de ki 'Antigravity se project bana do', tabhi 'proposed_action' me type='build_with_antigravity' bhejo aur params me project_name, plan, usefulness, pros_cons, marketing_ideas, tech_stack bharo!\n"
