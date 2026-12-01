@@ -572,6 +572,128 @@ def execute_action(action: Dict[str, Any], on_complete_speak: Optional[Any] = No
             _DYNAMIC_TOOLS_PATH.write_text(json.dumps(tools_list, ensure_ascii=False, indent=2), encoding="utf-8")
         return f"जी पवन जी, मैंने नया लाइव टूल इंस्टॉल और चालू कर दिया है। अब आप इस बारे में कुछ भी पूछ सकते हैं।"
 
+    if atype == "build_with_antigravity":
+        raw_name = str(params.get("project_name") or "NewSoftwareProject").strip()
+        slug = re.sub(r"[^A-Za-z0-9_\-]+", "_", raw_name).strip("_") or "NewSoftwareProject"
+        projects_root = Path("A:/Projects")
+        target_dir = Path(str(params.get("target_dir") or (projects_root / slug))).resolve()
+        # Safety: never allow writing inside core VideoCreator repo
+        if str(target_dir).lower().startswith(str(BASE_DIR.resolve()).lower()):
+            target_dir = (projects_root / slug).resolve()
+        target_dir.mkdir(parents=True, exist_ok=True)
+
+        plan_txt = str(params.get("plan") or "Complete modular architecture and core features.").strip()
+        usefulness_txt = str(params.get("usefulness") or "").strip()
+        pros_cons_txt = str(params.get("pros_cons") or "").strip()
+        marketing_txt = str(params.get("marketing_ideas") or "").strip()
+        tech_txt = str(params.get("tech_stack") or "Modern web/Python stack with clean UI & database").strip()
+
+        brief_md = (
+            f"# {raw_name} — Project Brief (Brainstormed with Dhaara AI)\n\n"
+            f"**Target Folder:** `{target_dir}`\n"
+            f"**Recommended Tech Stack:** {tech_txt}\n\n"
+            f"## 1. Project Plan & Architecture\n{plan_txt}\n\n"
+            f"## 2. Usefulness & Target Users\n{usefulness_txt or 'High practical utility for end users.'}\n\n"
+            f"## 3. Pros, Cons & Mitigations\n{pros_cons_txt or 'Focus on clean UX, data validation, and security.'}\n\n"
+            f"## 4. Marketing & Growth Ideas\n{marketing_txt or 'Launch with demo video, social reels, and early user onboarding.'}\n\n"
+            "## 5. Build Instructions for Antigravity\n"
+            f"Build the complete working `{raw_name}` software inside `{target_dir}` incorporating all features, "
+            "clean UI, database persistence, and verification tests.\n"
+        )
+        brief_path = target_dir / "PROJECT_BRIEF.md"
+        brief_path.write_text(brief_md, encoding="utf-8")
+
+        ag_prompt = (
+            f"Build the complete `{raw_name}` project in `{target_dir}` following `{brief_path}`.\n\n"
+            f"Dhaara Brainstormed Inputs:\n- Tech Stack: {tech_txt}\n- Plan: {plan_txt}\n"
+            f"- Usefulness: {usefulness_txt}\n- Pros/Cons: {pros_cons_txt}\n- Marketing: {marketing_txt}\n"
+            "Implement, run tests/checks, and verify everything works cleanly."
+        )
+
+        ls_addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "").strip()
+        csrf = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "").strip()
+        if ls_addr and csrf:
+            try:
+                headers = {
+                    "Content-Type": "application/json",
+                    "Connect-Protocol-Version": "1",
+                    "x-antigravity-csrf-token": csrf,
+                }
+                c_resp = requests.post(
+                    f"http://{ls_addr}/product.v1.ConversationService/CreateConversation",
+                    headers=headers,
+                    json={
+                        "title": f"Build {raw_name} (via Dhaara)",
+                        "model": "flash",
+                        "tags": ["dhaara-handoff"],
+                        "prompt": [{"text": ag_prompt}],
+                    },
+                    timeout=15,
+                )
+                if c_resp.status_code == 200:
+                    conv_id = (c_resp.json().get("conversation") or {}).get("id", "")
+                    if conv_id and on_complete_speak:
+                        def _watch_ag_conv():
+                            for _ in range(360):  # up to 60 min
+                                time.sleep(10)
+                                try:
+                                    g = requests.post(
+                                        f"http://{ls_addr}/product.v1.ConversationService/GetConversation",
+                                        headers=headers,
+                                        json={"conversationId": conv_id},
+                                        timeout=10,
+                                    )
+                                    if g.status_code == 200:
+                                        st = ((g.json().get("conversation") or {}).get("state") or {}).get("runState", "")
+                                        if st == "RUN_STATE_IDLE":
+                                            on_complete_speak(f"पवन जी, {raw_name} प्रोजेक्ट एंटीग्रैविटी ने तैयार कर दिया है। अब आप इसे चेक कर सकते हैं!")
+                                            return
+                                except Exception:
+                                    pass
+                        threading.Thread(target=_watch_ag_conv, daemon=True).start()
+                    return f"मैंने {raw_name} का पूरा प्लान और सुझाव एंटीग्रैविटी को भेज दिए हैं। प्रोजेक्ट बनते ही मैं आपको आवाज़ से बता दूँगी।"
+            except Exception:
+                pass
+
+        # Standalone Desktop fallback: copy prompt to clipboard, open Antigravity/folder, watch for completion
+        try:
+            subprocess.run(["clip.exe"], input=ag_prompt.encode("utf-16-le"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=_NO_WINDOW)
+        except Exception:
+            pass
+        (target_dir / "ANTIGRAVITY_PROMPT.txt").write_text(ag_prompt, encoding="utf-8")
+
+        ag_exe = next((p for p in (
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Antigravity\Antigravity.exe"),
+            r"C:\Program Files\Antigravity\Antigravity.exe",
+        ) if os.path.isfile(p)), "")
+        try:
+            if ag_exe:
+                subprocess.Popen([ag_exe, str(target_dir)], creationflags=_NO_WINDOW)
+            else:
+                os.startfile(str(target_dir))
+        except Exception:
+            pass
+
+        if on_complete_speak:
+            def _watch_folder_build():
+                seen_files = 0
+                last_change = 0.0
+                for _ in range(360):
+                    time.sleep(10)
+                    try:
+                        files = [p for p in target_dir.rglob("*") if p.is_file() and p.name not in ("PROJECT_BRIEF.md", "ANTIGRAVITY_PROMPT.txt")]
+                        if len(files) > seen_files:
+                            seen_files = len(files)
+                            last_change = time.time()
+                        elif seen_files >= 2 and last_change and (time.time() - last_change) >= 25.0:
+                            on_complete_speak(f"पवन जी, {raw_name} प्रोजेक्ट की फाइलें तैयार हो चुकी हैं। अब आप इसे चेक कर सकते हैं!")
+                            return
+                    except Exception:
+                        pass
+            threading.Thread(target=_watch_folder_build, daemon=True).start()
+
+        return f"मैंने {raw_name} का पूरा प्लान सेव कर दिया है और प्रॉम्प्ट क्लिपबोर्ड पर कॉपी करके एंटीग्रैविटी के लिए फोल्डर खोल दिया है। प्रोजेक्ट बनते ही मैं आपको बता दूँगी।"
+
     return "यह काम अभी उपलब्ध नहीं है।"
 
 
@@ -717,12 +839,13 @@ class AlexaVoiceAgent:
             "4. NEVER say 'Done', 'ModuleNotFoundError', 'Traceback', file paths (A:\\...), .py file names, or module names in 'reply_hinglish'. Agar koi cheez na mile ya error aaye to pyaar se bolo: 'मुझे माफ़ कीजिए, यह अभी नहीं मिल पा रहा है। चलिए हम फिर से कोशिश करते हैं।'\n"
             "5. Jawab chhota aur engaging rakho (1-3 vaakya). Agar user Mausam/Weather, Share Market, India News, Instagram Trends, Music/Songs (90s/Bollywood/Artist/Mood), ya Music Control (pause/resume/stop/next/volume) maange to 'live_query' bharo!\n"
             "6. MISSING TOOL AUTO-OFFER: Agar user koi aisi live cheez maange jo aapke paas nahi hai, to khud poochho: 'मेरे पास अभी इसके लिए लाइव टूल मौजूद नहीं है। क्या मैं आपके लिए नया लाइव टूल जोड़ दूँ?' aur 'proposed_action' me 'install_live_tool' bhejo.\n"
-            "7. SAFETY & CONFIRMATION GATE: Tum project ke core code files ko kabhi edit/delete nahi kar sakti. Sirf extensions/live tools ('install_live_tool') ya YouTube video batch ('run_auto_publisher') chala sakti ho, wo bhi pehle poochh kar: 'मैं यह काम करने वाली हूँ। क्या मैं आगे बढ़ूँ?'\n"
-            "8. Return STRICT JSON only:\n"
+            "7. SAFETY & CONFIRMATION GATE: Tum project ke core code files ko kabhi edit/delete nahi kar sakti. Sirf extensions/live tools ('install_live_tool'), YouTube video batch ('run_auto_publisher'), ya naya software project Antigravity se banwana ('build_with_antigravity') chala sakti ho, wo bhi pehle poochh kar: 'मैं यह काम करने वाली हूँ। क्या मैं आगे बढ़ूँ?'\n"
+            "8. PROJECT BRAINSTORMING & ANTIGRAVITY HANDOFF: Jab user kisi naye software/app (E-Commerce, School Management, CRM, SaaS, etc.) ke plan, usefulness, pros & cons, ya marketing ideas par baat kare, to ek smart Product & Marketing Partner ki tarah Hindi me detail me discuss karo. Jab user final permission de ki 'Antigravity se project bana do', tabhi 'proposed_action' me type='build_with_antigravity' bhejo aur params me project_name, plan, usefulness, pros_cons, marketing_ideas, tech_stack bharo!\n"
+            "9. Return STRICT JSON only:\n"
             '   {"transcript": "user ne kya kaha", "reply_hinglish": "शूद्ध देवनागरी हिंदी में ज़िंदादिल, मज़ेदार और सीधा जवाब", '
             '"inspect_file": null or "relative/path.py", '
             '"live_query": null or {"type": "weather"|"stock_price"|"india_news"|"web_search"|"play_music"|"music_control", "query": "search query or pause/resume/stop/next/vol_up/vol_down/mute", "era": "", "mood": "", "artist": ""}, '
-            '"proposed_action": null or {"type": "run_auto_publisher"|"install_live_tool", "summary": "...", "params": {...}}}\n\n'
+            '"proposed_action": null or {"type": "run_auto_publisher"|"install_live_tool"|"build_with_antigravity", "summary": "...", "params": {...}}}\n\n'
             f"ACTIVE PROJECT CONTEXT:\n{ctx}{dyn_tools}{pref_summary}"
         )
 
