@@ -78,7 +78,7 @@ MAX_UTT_SEC = 18.0
 
 CONFIRM_WORDS = {"haan", "han", "yes", "kar do", "karo", "proceed", "confirm", "bilkul", "theek hai", "ok", "okay", "हाँ", "हां", "कर दो"}
 CANCEL_WORDS = {"nahi", "naa", "no", "cancel", "rok do", "mat karo", "band karo", "नहीं", "मत करो"}
-WAKE_WORDS = {"dhaara", "dhara", "धारा", "धरा"}
+WAKE_WORDS = {"dhaara", "dhara", "dara", "thara", "धारा", "धरा", "दारा", "तारा"}
 
 
 def _clean_spoken_hindi(text: str) -> str:
@@ -884,7 +884,7 @@ class AlexaVoiceAgent:
             "3. IMPORTANT: Startup greeting 'नमस्ते' pehle hi ho chuki hai — ab kisi bhi jawab me 'नमस्ते' dobara MAT bolo. Seedha baat karo.\n"
             "4. NEVER say 'Done', 'ModuleNotFoundError', 'Traceback', file paths (A:\\...), .py file names, or module names in 'reply_hinglish'. Agar koi cheez na mile ya error aaye to pyaar se bolo: 'मुझे माफ़ कीजिए, यह अभी नहीं मिल पा रहा है। चलिए हम फिर से कोशिश करते हैं।'\n"
             "5. Jawab chhota aur engaging rakho (1-3 vaakya). Agar user Mausam/Weather, Share Market, India News, Instagram Trends, Music/Songs (90s/Bollywood/Artist/Mood), ya Music Control (pause/resume/stop/next/volume) maange to 'live_query' bharo!\n"
-            "6. MISSING TOOL AUTO-OFFER: Agar user koi aisi live cheez maange jo aapke paas nahi hai, to khud poochho: 'मेरे पास अभी इसके लिए लाइव टूल मौजूद नहीं है। क्या मैं आपके लिए नया लाइव टूल जोड़ दूँ?' aur 'proposed_action' me 'install_live_tool' bhejo.\n"
+            "6. MISSING TOOL AUTO-OFFER: Mausam (weather), Share Market (stock_price), India News (india_news), Gaane/Music (play_music/music_control), aur Web Search (web_search) PEHLE SE BUILT-IN HAIN — inke liye hamesha 'live_query' bharo aur KABHI 'install_live_tool' mat bhejna! Sirf kisi bilkul alag cheez (jaise Train PNR, Cricket Score API) ke liye hi 'install_live_tool' offer karo.\n"
             "7. SAFETY & CONFIRMATION GATE: Tum project ke core code files ko kabhi edit/delete nahi kar sakti. Sirf extensions/live tools ('install_live_tool'), YouTube video batch ('run_auto_publisher'), ya naya software project Antigravity se banwana ('build_with_antigravity') chala sakti ho, wo bhi pehle poochh kar: 'मैं यह काम करने वाली हूँ। क्या मैं आगे बढ़ूँ?'\n"
             "8. PROJECT BRAINSTORMING & ANTIGRAVITY HANDOFF: Jab user kisi naye software/app (E-Commerce, School Management, CRM, SaaS, etc.) ke plan, usefulness, pros & cons, ya marketing ideas par baat kare, to ek smart Product & Marketing Partner ki tarah Hindi me detail me discuss karo. Jab user final permission de ki 'Antigravity se project bana do', tabhi 'proposed_action' me type='build_with_antigravity' bhejo aur params me project_name, plan, usefulness, pros_cons, marketing_ideas, tech_stack bharo!\n"
             "9. Return STRICT JSON only:\n"
@@ -941,11 +941,11 @@ class AlexaVoiceAgent:
             audio_f32 = pcm.astype(np.float32) / 32768.0
             segments, _ = self._whisper_model.transcribe(
                 audio_f32,
+                language="hi",
                 beam_size=1,
                 vad_filter=False,
                 condition_on_previous_text=False,
-                no_speech_threshold=0.65,
-                log_prob_threshold=-1.0,
+                no_speech_threshold=0.8,
             )
             txt = " ".join(s.text.strip() for s in segments if s.text).strip()
             if txt:
