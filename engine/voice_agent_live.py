@@ -707,10 +707,16 @@ def pcm_to_wav_bytes(pcm_int16: np.ndarray, sample_rate: int = SAMPLE_RATE) -> b
     return buf.getvalue()
 
 
-def speak_hindi(text: str, voice: str = "Kore", barge_in_event: Optional[threading.Event] = None) -> None:
+def speak_hindi(
+    text: str,
+    voice: str = "hi-IN-SwaraNeural",
+    barge_in_event: Optional[threading.Event] = None,
+    use_kore: bool = False,
+) -> None:
     """
-    Synthesize expressive Hindi voice using Google AI Studio Gemini TTS Agent 4 ('Kore')
-    as primary, with Edge-TTS hi-IN-SwaraNeural + master_rj_asmr_audio only as fallback.
+    Speak Hindi reply:
+    - use_kore=True (Startup greeting, Shayari, Funny Joke): Google AI Studio Gemini TTS 'Kore' (Agent 4)
+    - use_kore=False (All other daily chat): Free all-time Edge-TTS hi-IN-SwaraNeural + warm mastering (0 Gemini quota).
     """
     clean = (text or "").strip()
     if not clean:
@@ -719,24 +725,25 @@ def speak_hindi(text: str, voice: str = "Kore", barge_in_event: Optional[threadi
         wav_path = os.path.join(td, "reply.wav")
         gemini_ok = False
 
-        # 1. Primary: Google AI Studio Gemini TTS (Agent 4: Kore)
-        try:
-            from engine.voice_gen import _synthesize_gemini_tts
+        # 1. Google AI Studio Gemini TTS (Agent 4: Kore) — ONLY when use_kore=True
+        if use_kore:
+            try:
+                from engine.voice_gen import _synthesize_gemini_tts
 
-            _synthesize_gemini_tts(
-                text=clean[:1200],
-                voice_name="Kore",
-                style_prompt="",
-                language="Hindi",
-                api_key=GEMINI_TTS_API_KEY,
-                out_wav_path=wav_path,
-            )
-            if os.path.isfile(wav_path) and os.path.getsize(wav_path) > 1000:
-                gemini_ok = True
-        except Exception as gem_exc:
-            print(f"[DHAARA TTS] Gemini Kore fallback triggered: {gem_exc}")
+                _synthesize_gemini_tts(
+                    text=clean[:1200],
+                    voice_name="Kore",
+                    style_prompt="",
+                    language="Hindi",
+                    api_key=GEMINI_TTS_API_KEY,
+                    out_wav_path=wav_path,
+                )
+                if os.path.isfile(wav_path) and os.path.getsize(wav_path) > 1000:
+                    gemini_ok = True
+            except Exception as gem_exc:
+                print(f"[DHAARA TTS] Gemini Kore fallback triggered: {gem_exc}")
 
-        # 2. Fallback: Edge-TTS SwaraNeural + warm mastering (only if Gemini TTS fails)
+        # 2. All-Time Free Voice: Edge-TTS SwaraNeural + warm mastering
         if not gemini_ok:
             mp3_path = os.path.join(td, "reply.mp3")
             mastered_mp3 = os.path.join(td, "reply_mastered.mp3")
@@ -757,24 +764,38 @@ def speak_hindi(text: str, voice: str = "Kore", barge_in_event: Optional[threadi
                     time.sleep(0.25)
 
             if not os.path.isfile(mp3_path) or os.path.getsize(mp3_path) < 500:
-                if last_err:
+                try:
+                    from gtts import gTTS
+                    gTTS(text=clean[:1200], lang="hi", slow=False).save(mp3_path)
+                except Exception:
+                    pass
+            if not os.path.isfile(mp3_path) or os.path.getsize(mp3_path) < 500:
+                try:
+                    from engine.voice_gen import _synthesize_windows_tts
+                    if _synthesize_windows_tts(clean[:1200], wav_path) and os.path.isfile(wav_path):
+                        mp3_path = ""
+                except Exception:
+                    pass
+                if mp3_path and last_err:
                     raise last_err
-                return
+                if not os.path.isfile(wav_path):
+                    return
 
-            try:
-                master_rj_asmr_audio(mp3_path, mastered_mp3, voice_speed=0.97, pitch_factor=1.00)
-                src_audio = mastered_mp3 if os.path.isfile(mastered_mp3) else mp3_path
-            except Exception:
-                src_audio = mp3_path
+            if mp3_path and os.path.isfile(mp3_path):
+                try:
+                    master_rj_asmr_audio(mp3_path, mastered_mp3, voice_speed=0.97, pitch_factor=1.00)
+                    src_audio = mastered_mp3 if os.path.isfile(mastered_mp3) else mp3_path
+                except Exception:
+                    src_audio = mp3_path
 
-            ffmpeg_exe = _get_ffmpeg_executable()
-            subprocess.run(
-                [ffmpeg_exe, "-y", "-i", src_audio, "-ar", "24000", "-ac", "1", wav_path],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=20,
-                creationflags=_NO_WINDOW,
-            )
+                ffmpeg_exe = _get_ffmpeg_executable()
+                subprocess.run(
+                    [ffmpeg_exe, "-y", "-i", src_audio, "-ar", "24000", "-ac", "1", wav_path],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=20,
+                    creationflags=_NO_WINDOW,
+                )
 
         if not os.path.isfile(wav_path):
             return
@@ -886,22 +907,127 @@ class AlexaVoiceAgent:
                 last_err = f"{model}: {exc}"
         raise RuntimeError(last_err)
 
+    def _transcribe_local(self, pcm: np.ndarray) -> str:
+        """Transcribe Hindi/Hinglish speech locally using faster-whisper (0 Gemini quota)."""
+        try:
+            if not hasattr(self, "_whisper_model") or self._whisper_model is None:
+                from faster_whisper import WhisperModel
+                self._whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
+            audio_f32 = pcm.astype(np.float32) / 32768.0
+            segments, _ = self._whisper_model.transcribe(
+                audio_f32,
+                beam_size=1,
+                vad_filter=True,
+                initial_prompt="नमस्ते धारा, Dhaara, मौसम, गाना चलाओ, शायरी सुनाओ, जोक सुनाओ, प्रोजेक्ट प्लान।",
+            )
+            return " ".join(s.text.strip() for s in segments if s.text).strip()
+        except Exception as exc:
+            print(f"[LOCAL STT WARN] {exc}")
+            return ""
+
+    def _ask_ollama_local(self, transcript: str) -> Dict[str, Any]:
+        """Run local NVIDIA GPU Ollama (gemma3:4b -> qwen2.5) for zero-quota Hindi conversation & tool routing."""
+        msgs: List[Dict[str, str]] = [{"role": "system", "content": self._build_system_prompt()}]
+        for h in self.history[-8:]:
+            role = "assistant" if h.get("role") == "model" else "user"
+            txt = " ".join(str(p.get("text", "")) for p in (h.get("parts") or []) if isinstance(p, dict)).strip()
+            if txt:
+                msgs.append({"role": role, "content": txt})
+        msgs.append({"role": "user", "content": f"User ne kaha: {transcript}\nReturn STRICT JSON only."})
+
+        last_err = "Ollama unavailable"
+        for ol_model in ("gemma3:4b", "qwen2.5:latest"):
+            try:
+                resp = requests.post(
+                    "http://localhost:11434/v1/chat/completions",
+                    json={
+                        "model": ol_model,
+                        "messages": msgs,
+                        "temperature": 0.55,
+                        "keep_alive": "15m",
+                        "response_format": {"type": "json_object"},
+                    },
+                    timeout=60,
+                )
+                if resp.status_code != 200:
+                    last_err = f"{ol_model} HTTP {resp.status_code}"
+                    continue
+                raw = ((resp.json().get("choices") or [{}])[0].get("message") or {}).get("content", "").strip()
+                if not raw:
+                    last_err = f"{ol_model} empty response"
+                    continue
+                parsed = _extract_json_payload(raw)
+                if isinstance(parsed, list) and parsed and isinstance(parsed[0], dict):
+                    parsed = parsed[0]
+                if not isinstance(parsed, dict):
+                    parsed = {"transcript": transcript, "reply_hinglish": str(raw)}
+                parsed.setdefault("transcript", transcript)
+                if not parsed.get("transcript"):
+                    parsed["transcript"] = transcript
+                return parsed
+            except Exception as exc:
+                last_err = f"{ol_model}: {exc}"
+        raise RuntimeError(last_err)
+
+    @staticmethod
+    def _needs_gemini_cloud(transcript: str) -> bool:
+        """Use Gemini cloud ONLY when building a software project or launching a YouTube video batch."""
+        lt = (transcript or "").lower()
+        return any(k in lt for k in (
+            "antigravity", "एंटीग्रैविटी",
+            "project bana", "प्रोजेक्ट बना", "सॉफ्टवेयर बना", "software bana",
+            "video banao", "वीडियो बनाओ", "शॉर्ट्स बनाओ", "shorts banao",
+        ))
+
     def _handle_utterance(self, pcm: np.ndarray) -> None:
         voice_score = self.neural.score_speaker(pcm)
         if self.neural.voice_samples >= 4 and voice_score < 0.42:
             print(f"  [NEURAL VOICE REJECTED] score={voice_score:.2f}")
             return
 
-        wav_bytes = pcm_to_wav_bytes(pcm)
-        try:
-            data = self._ask_gemini(wav_bytes)
-        except Exception as exc:
-            err_msg = f"[DHAARA ERROR] {exc}"
-            print(err_msg)
-            if self.hud:
-                self.hud.push_log(err_msg)
-                self.hud.push_state("standby", 0.0, status_sub="ERROR • फिर से बोलें")
-            return
+        local_transcript = self._transcribe_local(pcm)
+        data: Dict[str, Any] = {}
+
+        if local_transcript and len(local_transcript) >= 2:
+            # Local echo shield & wake-word gate BEFORE calling any LLM (0 API calls!)
+            if self.last_reply:
+                t_words = set(local_transcript.lower().split())
+                r_words = set(self.last_reply.lower().split())
+                overlap = len(t_words & r_words) / max(1, len(t_words))
+                if local_transcript in self.last_reply or self.last_reply in local_transcript or (overlap >= 0.6 and time.time() - self.last_reply_time < 8.0):
+                    return
+            has_wake_local = any(w in local_transcript.lower() for w in WAKE_WORDS)
+            if not has_wake_local and not self.pending_action:
+                print(f"  [IGNORED — 'Dhaara' bolein] ({local_transcript})")
+                if self.hud:
+                    self.hud.push_state("standby", 0.0, status_sub="IGNORED • 'Dhaara' बोलकर शुरू करें")
+                return
+
+            # Pending confirmation fast-path without any LLM call
+            if self.pending_action and any(w in local_transcript.lower() for w in (CONFIRM_WORDS | CANCEL_WORDS)):
+                data = {"transcript": local_transcript, "reply_hinglish": ""}
+            elif self._needs_gemini_cloud(local_transcript):
+                try:
+                    data = self._ask_gemini(None, text_override=f"User ne kaha: {local_transcript}")
+                except Exception:
+                    data = self._ask_ollama_local(local_transcript)
+            else:
+                try:
+                    data = self._ask_ollama_local(local_transcript)
+                except Exception:
+                    wav_bytes = pcm_to_wav_bytes(pcm)
+                    data = self._ask_gemini(wav_bytes)
+        else:
+            wav_bytes = pcm_to_wav_bytes(pcm)
+            try:
+                data = self._ask_gemini(wav_bytes)
+            except Exception as exc:
+                err_msg = f"[DHAARA ERROR] {exc}"
+                print(err_msg)
+                if self.hud:
+                    self.hud.push_log(err_msg)
+                    self.hud.push_state("standby", 0.0, status_sub="ERROR • फिर से बोलें")
+                return
 
         transcript = str(data.get("transcript") or "").strip()
         if not transcript or len(transcript) < 2:
@@ -1056,7 +1182,16 @@ class AlexaVoiceAgent:
         print(f"[DHAARA] {reply}")
         if self.hud:
             self.hud.push_log(f"Dhaara: {reply}")
-        self._speak(reply)
+        self._speak(reply, use_kore=self._should_use_kore(transcript, reply))
+
+    @staticmethod
+    def _should_use_kore(transcript: str, reply: str = "") -> bool:
+        """Use Gemini Kore ONLY for shayari or funny jokes (and startup greeting)."""
+        combo = f"{transcript} {reply}".lower()
+        return any(k in combo for k in (
+            "shayari", "shayar", "शायरी", "ग़ज़ल", "कविता",
+            "joke", "funny", "चुटकुला", "जोक", "हंसाओ", "हँसाओ", "मज़ाक", "मजाक",
+        ))
 
     def _notify_async(self, text: str) -> None:
         """Speak a background completion notification cleanly through HUD + voice."""
@@ -1066,16 +1201,16 @@ class AlexaVoiceAgent:
         print(f"\n[DHAARA NOTIFY] {clean}")
         if self.hud:
             self.hud.push_log(f"Dhaara: {clean}")
-        self._speak(clean)
+        self._speak(clean, use_kore=False)
 
-    def _speak(self, text: str) -> None:
+    def _speak(self, text: str, use_kore: bool = False) -> None:
         global _MUSIC_DUCKED
         self.is_speaking = True
         _MUSIC_DUCKED = True
         if self.hud:
             self.hud.push_state("speaking", 0.85, caption=text, status_sub="SPEAKING • धारा बोल रही है...")
         try:
-            speak_hindi(text, voice="hi-IN-SwaraNeural", barge_in_event=self.barge_in)
+            speak_hindi(text, voice="hi-IN-SwaraNeural", barge_in_event=self.barge_in, use_kore=use_kore)
             time.sleep(0.45)
         except Exception as exc:
             print(f"[TTS WARN] {exc}")
@@ -1124,7 +1259,7 @@ class AlexaVoiceAgent:
             self.noise_floor = max(90.0, min(350.0, float(np.mean(calib)) * 4.5))
             speech_thresh = self.noise_floor
             print(f"  [MIC READY] Owner={self.owner_name} | Noise threshold={speech_thresh:.0f}.")
-            self._speak(f"नमस्ते {self.owner_name} जी! मैं धारा हूँ। जब बात करनी हो तो धारा बोलकर शुरू करें।")
+            self._speak(f"नमस्ते {self.owner_name} जी! मैं धारा हूँ। जब बात करनी हो तो धारा बोलकर शुरू करें।", use_kore=True)
             while not audio_q.empty():
                 audio_q.get_nowait()
             print("  [SUN RAHA HOON...] 'Dhaara' bolkar shuru karein!\n")
