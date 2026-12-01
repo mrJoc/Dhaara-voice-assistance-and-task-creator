@@ -716,6 +716,22 @@ def pcm_to_wav_bytes(pcm_int16: np.ndarray, sample_rate: int = SAMPLE_RATE) -> b
     return buf.getvalue()
 
 
+def _play_ready_chime() -> None:
+    """Play a soft, pleasant 2-tone ascending chime when Dhaara is ready to listen."""
+    try:
+        sr = 24000
+        def _tone(freq: float, dur: float) -> np.ndarray:
+            t = np.linspace(0, dur, int(sr * dur), endpoint=False)
+            env = np.sin(np.pi * t / dur) ** 0.7
+            return (0.14 * env * np.sin(2 * np.pi * freq * t)).astype(np.float32)
+
+        chime = np.concatenate([_tone(587.33, 0.11), np.zeros(int(sr * 0.03), dtype=np.float32), _tone(880.0, 0.16)])
+        sd.play(chime, samplerate=sr, blocking=True)
+        sd.stop()
+    except Exception:
+        pass
+
+
 def speak_hindi(
     text: str,
     voice: str = "hi-IN-SwaraNeural",
@@ -1232,8 +1248,8 @@ class AlexaVoiceAgent:
             _MUSIC_DUCKED = False
             self.is_speaking = False
             if self.hud:
-                sub = "ACTIVE • बोलिए..." if time.time() < self.awake_until else "STANDBY • 'Dhaara' बोलकर शुरू करें"
-                self.hud.push_state("standby", 0.0, status_sub=sub)
+                sub = "ACTIVE • बोलिए..." if time.time() < self.awake_until else "READY • सुनने के लिए तैयार — 'Dhaara' बोलें"
+                self.hud.push_state("ready", 0.12, status_sub=sub)
 
     def _setup_hotkey(self) -> None:
         try:
@@ -1271,10 +1287,25 @@ class AlexaVoiceAgent:
             self.noise_floor = max(90.0, min(350.0, float(np.mean(calib)) * 4.5))
             speech_thresh = self.noise_floor
             print(f"  [MIC READY] Owner={self.owner_name} | Noise threshold={speech_thresh:.0f}.")
+            # Pre-warm local faster-whisper in background during greeting so zero delay on first command
+            def _prewarm_whisper():
+                try:
+                    if not hasattr(self, "_whisper_model") or self._whisper_model is None:
+                        from faster_whisper import WhisperModel
+                        self._whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
+                except Exception:
+                    pass
+
+            prewarm_t = threading.Thread(target=_prewarm_whisper, daemon=True)
+            prewarm_t.start()
             self._speak(f"नमस्ते {self.owner_name} जी! मैं धारा हूँ। जब बात करनी हो तो धारा बोलकर शुरू करें।", use_kore=True)
+            prewarm_t.join(timeout=15)
             while not audio_q.empty():
                 audio_q.get_nowait()
-            print("  [SUN RAHA HOON...] 'Dhaara' bolkar shuru karein!\n")
+            _play_ready_chime()
+            if self.hud:
+                self.hud.push_state("ready", 0.15, status_sub="READY • सुनने के लिए तैयार — 'Dhaara' बोलें")
+            print("  [READY — GREEN LIGHT] 'Dhaara' bolkar shuru karein!\n")
 
             speaking = False
             frames_buf: List[np.ndarray] = []

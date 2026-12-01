@@ -209,6 +209,9 @@ class DhaaraHUD:
         elif self.state == "listening":
             primary, secondary, core = "#10b981", "#22d3ee", "#6ee7b7"
             amp = max(0.20, self.level)
+        elif self.state == "ready":
+            primary, secondary, core = "#22c55e", "#10b981", "#86efac"
+            amp = 0.14 + 0.06 * math.sin(self._phase * 1.5)
         elif self.state == "thinking":
             primary, secondary, core = "#f97316", "#a855f7", "#fdba74"
             amp = 0.38
@@ -224,9 +227,11 @@ class DhaaraHUD:
             c.create_line(0, gy, w, gy, fill=grid_col, width=1)
         self._draw_corner_brackets(c, w, h, primary)
 
-        # Top telemetry tags
+        # Top telemetry tags + glowing status LED dot
         c.create_text(34, 34, anchor="w", text=f"UNIT: DHAARA-AI  |  OWNER: {self.owner_name.upper()}", fill="#38bdf8", font=("Consolas", 8))
-        c.create_text(w - 34, 34, anchor="e", text=f"MODE: {self.state.upper()}", fill=primary, font=("Consolas", 8, "bold"))
+        led_col = "#22c55e" if self.state in ("ready", "listening") else primary
+        c.create_oval(w - 135, 28, w - 123, 40, fill=led_col, outline="#bbf7d0" if self.state == "ready" else led_col, width=1.5)
+        c.create_text(w - 34, 34, anchor="e", text=f"MODE: {self.state.upper()}", fill=led_col, font=("Consolas", 8, "bold"))
 
         base_r = min(w, h) * 0.165
 
