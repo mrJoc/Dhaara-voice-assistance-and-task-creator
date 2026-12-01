@@ -266,6 +266,10 @@ def _extract_place_query(script_text: str, prompt: str) -> str:
     stop_caps = {
         "The", "A", "An", "In", "On", "At", "Of", "And", "With", "From", "Scene", "Narration",
         "Visual", "Cinematic", "Dramatic", "High", "Ultra", "Shot", "Angle", "Camera", "Wide",
+        "Lord", "Shani", "Dev", "Saturn", "Planet", "Peepal", "Tree", "Temple", "Mandir",
+        "Shiva", "Krishna", "Hanuman", "Vishnu", "Ganesha", "Devi", "Maa", "God", "Goddess",
+        "Cosmic", "Space", "Night", "Golden", "Sacred", "Ancient", "Indian", "Hindu", "Vedic",
+        "Rahu", "Ketu", "Kundali", "Astrology", "Karma", "Worship", "Puja", "Diya", "River",
     }
     matches = re.findall(r"\b[A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})*\b", combined)
     filtered = []
@@ -449,24 +453,26 @@ def _fetch_script_matched_image(
     is_myth_or_astro = any(
         w in combined_lower
         for w in (
-            "तंत्र", "मंत्र", "ज्योतिष", "शनि", "राहु", "वास्तु", "महाभारत", "रामायण", "शिव", "कृष्ण",
-            "tantra", "mantra", "astrology", "zodiac", "shiva", "krishna", "mahabharat", "ramayan", "deity", "celestial", "cosmic",
+            "तंत्र", "मंत्र", "ज्योतिष", "शनि", "राहु", "केतु", "वास्तु", "महाभारत", "रामायण", "शिव", "कृष्ण",
+            "पीपल", "पूजा", "मंदिर", "ग्रह", "कुंडली", "देव", "भगवान",
+            "tantra", "mantra", "astrology", "zodiac", "shiva", "krishna", "mahabharat", "ramayan",
+            "deity", "celestial", "cosmic", "shani", "saturn", "planet", "peepal", "banyan", "worship", "puja", "temple",
         )
     )
 
-    # 1. For real geographical places/states/countries, try Wikimedia/Openverse -> Map Pin fallback
-    if place_query and not is_sports_or_action:
-        if not is_myth_or_astro:
-            if _fetch_wikimedia_image(place_query, width, height, scene_index, out_path, used_urls=used_urls):
-                return out_path
-            if _fetch_openverse_image(place_query, width, height, scene_index, out_path, used_urls=used_urls):
-                return out_path
-        # If no photo found for that place/state/country, render pinned OpenStreetMap visual
-        map_key = f"map:{place_query.lower()}"
-        if (used_urls is None or map_key not in used_urls) and _fetch_map_pin_image(place_query, width, height, out_path):
-            if used_urls is not None:
-                used_urls.add(map_key)
+    # 1. For real geographical places/states/countries ONLY (NEVER for myth/astrology/deities/trees)
+    if place_query and not is_sports_or_action and not is_myth_or_astro:
+        if _fetch_wikimedia_image(place_query, width, height, scene_index, out_path, used_urls=used_urls):
             return out_path
+        if _fetch_openverse_image(place_query, width, height, scene_index, out_path, used_urls=used_urls):
+            return out_path
+        # Only draw OpenStreetMap pin if place_query was explicitly matched from _HINDI_PLACE_MAP
+        if place_query in _HINDI_PLACE_MAP.values():
+            map_key = f"map:{place_query.lower()}"
+            if (used_urls is None or map_key not in used_urls) and _fetch_map_pin_image(place_query, width, height, out_path):
+                if used_urls is not None:
+                    used_urls.add(map_key)
+                return out_path
 
     # 2. For sports/action, try real Openverse action photos first
     if is_sports_or_action:
@@ -474,7 +480,7 @@ def _fetch_script_matched_image(
         if _fetch_openverse_image(sport_q, width, height, scene_index, out_path, used_urls=used_urls):
             return out_path
 
-    # 3. Custom topic-matched 2D Animated Art via Pollinations Flux (no random stock/Picsum!)
+    # 3. Primary 2D Animated Storytelling Art via Pollinations Flux (strictly script-matched)
     art_prompt = prompt if "2d" in (prompt or "").lower() else f"2D animated illustration art style, rich vibrant cel-shaded storytelling artwork, {prompt}"
     encoded_prompt = urllib.parse.quote(art_prompt, safe="")
     req_h = height + 64
@@ -495,11 +501,11 @@ def _fetch_script_matched_image(
     except Exception:
         pass
 
-    # 4. Local ComfyUI GPU fallback (always topic-matched) -> Openverse/Wikimedia -> Stylized Bokeh
+    # 4. Local ComfyUI GPU 2D Animated Art fallback (always topic-matched) -> Openverse/Wikimedia -> Stylized Bokeh
     try:
         if comfyui_client.is_comfyui_available():
             base_out = os.path.splitext(out_path)[0] + "_comfy"
-            c_img = comfyui_client.generate_video_for_scene(prompt, width, height, base_out, prefer_image_only=True)
+            c_img = comfyui_client.generate_video_for_scene(art_prompt, width, height, base_out, prefer_image_only=True)
             if c_img and os.path.exists(c_img):
                 fitted = _fit_image_to_resolution(Image.open(c_img), width, height)
                 fitted.save(out_path, format="JPEG", quality=92)

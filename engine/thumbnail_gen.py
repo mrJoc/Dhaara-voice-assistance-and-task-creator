@@ -202,21 +202,50 @@ THUMBNAIL_STYLES: List[Dict[str, str]] = [
         "badge_border": "#6ee7b7",
         "border": "#10b981",
     },
+    {
+        "name": "crimson_neon_shock",
+        "title_grad": "linear-gradient(180deg, #ffffff 0%, #fda4af 42%, #f43f5e 82%, #be123c 100%)",
+        "glow": "rgba(244, 63, 94, 0.78)",
+        "hook_color": "#fde047",
+        "badge_bg": "linear-gradient(135deg, #0f172a 0%, #1e293b 100%)",
+        "badge_border": "#fda4af",
+        "border": "#f43f5e",
+    },
+    {
+        "name": "royal_purple_mystic",
+        "title_grad": "linear-gradient(180deg, #faf5ff 0%, #d8b4fe 45%, #a855f7 85%, #6b21a8 100%)",
+        "glow": "rgba(168, 85, 247, 0.75)",
+        "hook_color": "#67e8f9",
+        "badge_bg": "linear-gradient(135deg, #b45309 0%, #78350f 100%)",
+        "badge_border": "#e9d5ff",
+        "border": "#a855f7",
+    },
+    {
+        "name": "cyber_teal_gold",
+        "title_grad": "linear-gradient(180deg, #fefce8 0%, #fde047 45%, #eab308 85%, #a16207 100%)",
+        "glow": "rgba(20, 184, 166, 0.78)",
+        "hook_color": "#5eead4",
+        "badge_bg": "linear-gradient(135deg, #0f766e 0%, #134e4a 100%)",
+        "badge_border": "#fde047",
+        "border": "#14b8a6",
+    },
 ]
 
 
 def _pick_next_thumbnail_style() -> Dict[str, str]:
-    """Read thumbnail_learning.json and pick a fresh style that wasn't used last time."""
-    last_name = ""
+    """Read thumbnail_learning.json and pick a fresh style avoiding the last 3 used styles."""
+    recent_names: List[str] = []
     if os.path.exists(_THUMB_LEARNING_PATH):
         try:
             items = json.loads(open(_THUMB_LEARNING_PATH, "r", encoding="utf-8").read())
             if isinstance(items, list) and items:
-                last_name = str(items[-1].get("style_name") or "")
+                recent_names = [str(x.get("style_name") or "") for x in items[-3:] if isinstance(x, dict)]
         except Exception:
             pass
-    pool = [s for s in THUMBNAIL_STYLES if s["name"] != last_name] or THUMBNAIL_STYLES
-    return random.choice(pool)
+    pool = [s for s in THUMBNAIL_STYLES if s["name"] not in recent_names]
+    if not pool and recent_names:
+        pool = [s for s in THUMBNAIL_STYLES if s["name"] != recent_names[-1]]
+    return random.choice(pool or THUMBNAIL_STYLES)
 
 
 def _record_thumbnail_learning(entry: Dict[str, object]) -> None:
@@ -316,17 +345,23 @@ def _render_thumbnail_with_edge(
         grad_css = "linear-gradient(90deg, rgba(4,7,15,0.96) 0%, rgba(4,7,15,0.86) 44%, rgba(4,7,15,0.35) 68%, rgba(4,7,15,0.05) 100%)"
         wrap_css = "left: 48px; top: 50%; transform: translateY(-50%); width: 62%; text-align: left;"
 
+    noto_path = os.path.join(config.BASE_DIR, "assets", "fonts", "NotoSansDevanagari.ttf").replace("\\", "/")
+    font_face_css = (
+        f"@font-face {{ font-family: 'NotoDeva'; src: url('file:///{noto_path}'); }}\n  "
+        if os.path.isfile(noto_path) else ""
+    )
+
     html = f"""<!DOCTYPE html>
 <html lang="hi">
 <head>
 <meta charset="utf-8" />
 <style>
-  * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+  {font_face_css}* {{ margin: 0; padding: 0; box-sizing: border-box; }}
   html, body {{
     width: {width}px;
     height: {height}px;
     overflow: hidden;
-    font-family: 'Nirmala UI', 'Segoe UI', 'Mangal', sans-serif;
+    font-family: 'NotoDeva', 'Nirmala UI', 'Segoe UI', sans-serif;
     background: #050812;
   }}
   .canvas {{
