@@ -78,7 +78,7 @@ MAX_UTT_SEC = 18.0
 
 CONFIRM_WORDS = {"haan", "han", "yes", "kar do", "karo", "proceed", "confirm", "bilkul", "theek hai", "ok", "okay", "हाँ", "हां", "कर दो"}
 CANCEL_WORDS = {"nahi", "naa", "no", "cancel", "rok do", "mat karo", "band karo", "नहीं", "मत करो"}
-WAKE_WORDS = {"dhaara", "dhara", "dara", "thara", "tara", "धारा", "धरा", "दारा", "तारा", "ताड़ा", "ताडा"}
+WAKE_WORDS = {"dhaara", "dhara", "dara", "thara", "tara", "धारा", "धरा", "दारा", "दरा", "तारा", "ताड़ा", "ताडा"}
 
 
 def _clean_spoken_hindi(text: str) -> str:
@@ -948,15 +948,33 @@ class AlexaVoiceAgent:
         return self._whisper_model
 
     def _transcribe_local(self, pcm: np.ndarray) -> str:
-        """Transcribe Hindi/Hinglish speech locally using normalized mic audio on GPU/CPU (0 Gemini quota)."""
+        """Transcribe Hindi/Hinglish speech using free Google hi-IN STT primary -> local Whisper offline fallback."""
+        audio_f32 = pcm.astype(np.float32)
+        peak = float(np.max(np.abs(audio_f32)))
+        if peak > 1.0:
+            audio_f32 = (audio_f32 / peak) * 0.85
+        else:
+            audio_f32 = audio_f32 / 32768.0
+
+        # 1. Primary: Free Google Web Speech (hi-IN, 0 Gemini quota, high Indian Hindi/Hinglish accuracy)
+        try:
+            import speech_recognition as sr
+            if not hasattr(self, "_sr_recognizer") or self._sr_recognizer is None:
+                self._sr_recognizer = sr.Recognizer()
+            norm_i16 = np.clip(audio_f32 * 32767.0, -32768, 32767).astype(np.int16)
+            adata = sr.AudioData(norm_i16.tobytes(), SAMPLE_RATE, 2)
+            txt = (self._sr_recognizer.recognize_google(adata, language="hi-IN") or "").strip()
+            if txt:
+                print(f"[GOOGLE STT hi-IN] {txt}")
+            return txt
+        except Exception as sr_exc:
+            if type(sr_exc).__name__ == "UnknownValueError":
+                return ""
+            print(f"[GOOGLE STT FALLBACK] {sr_exc}")
+
+        # 2. Offline Fallback: local faster-whisper small
         try:
             model = self._load_whisper_model()
-            audio_f32 = pcm.astype(np.float32)
-            peak = float(np.max(np.abs(audio_f32)))
-            if peak > 1.0:
-                audio_f32 = (audio_f32 / peak) * 0.85
-            else:
-                audio_f32 = audio_f32 / 32768.0
             segments, _ = model.transcribe(
                 audio_f32,
                 language="hi",
@@ -1161,6 +1179,12 @@ class AlexaVoiceAgent:
 
         # Optional live web / stock market / India news / Instagram trends lookup
         live_q = data.get("live_query")
+        if not (isinstance(live_q, dict) and live_q.get("type")):
+            if any(k in lower_t for k in (
+                "movie", "मुवी", "मूवी", "फिल्म", "फिलम", "आने वाली", "upcoming",
+                "latest", "release", "कब आएगी", "kab aayegi", "winner", "कौन जीता", "कीमत", "price",
+            )):
+                live_q = {"type": "web_search", "query": transcript}
         if isinstance(live_q, dict) and live_q.get("type"):
             ltype = str(live_q.get("type", "")).strip()
             lquery = str(live_q.get("query") or transcript).strip()
