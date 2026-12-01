@@ -1,0 +1,12 @@
+{
+  "owner": "Pawan Joshi",
+  "updated_at": "2026-12-01",
+  "video_quality_rules": [
+    "Shorts duration MUST be strictly between 1 and 2 minutes (61s to 118s, 6 scenes, 30-38 words/scene).",
+    "Never use synthetic drone BGM pads; only play real royalty-free MP3s if placed in assets/music/.",
+    "Always render Hindi captions and Short/Long thumbnails with static NotoSansDevanagari.ttf (Edge DirectWrite overlay) so Devanagari matras never break.",
+    "Never repeat thumbnail style/colors consecutively; rotate across 8 themes avoiding the last 3 used in thumbnail_learning.json.",
+    "Never use OpenStreetMap map pins for deities, planets, trees, temples, or mythological/astrological subjects (e.g., Shani Dev, Peepal tree).",
+    "Never insert unrelated random stock footage (like Freevideobacks) for specific scenes such as archaeological sites, excavations, temples, or deities; always generate script-matched ComfyUI AnimateDiff or 2D animated storytelling art."
+  ]
+}

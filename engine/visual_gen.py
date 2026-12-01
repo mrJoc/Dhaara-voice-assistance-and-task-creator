@@ -601,17 +601,15 @@ def generate_visuals(
             if coverr_key and _fetch_coverr_video(keywords, coverr_key, width, height, idx, out_mp4, used_urls=used_urls):
                 visual_paths.append(out_mp4)
                 continue
-            # If place/state/country mentioned, try photo or Map Pin first; otherwise @Freevideobacks motion graphics
-            if place_q:
-                out_path = os.path.join(temp_dir, f"scene_{idx + 1}.jpg")
-                actual_media = _fetch_script_matched_image(prompt, width, height, idx, out_path, script_text=script_txt, used_urls=used_urls)
-                visual_paths.append(actual_media)
-                continue
-            if _fetch_freevideobacks_motion(keywords, width, height, idx, out_mp4, used_urls=used_urls):
-                visual_paths.append(out_mp4)
-                continue
+            # Route all storytelling/historical/archaeological/mystery scenes through ComfyUI AnimateDiff -> 2D Animated Art
+            # (Never inject unrelated Freevideobacks stock clips when a specific subject like archaeology/temples is described)
+            story_prompt = (
+                prompt
+                if "2d" in (prompt or "").lower()
+                else f"2D animated storytelling illustration art, cinematic lighting, highly detailed scene matching: {prompt}"
+            )
             out_path = os.path.join(temp_dir, f"scene_{idx + 1}.jpg")
-            actual_media = _fetch_script_matched_image(prompt, width, height, idx, out_path, script_text=script_txt, used_urls=used_urls)
+            actual_media = _fetch_script_matched_image(story_prompt, width, height, idx, out_path, script_text=script_txt, used_urls=used_urls)
             visual_paths.append(actual_media)
 
     return visual_paths
