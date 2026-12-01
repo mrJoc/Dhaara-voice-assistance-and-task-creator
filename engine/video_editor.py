@@ -194,6 +194,147 @@ def _fmt_ass_time(sec: float) -> str:
     return f"{h}:{m:02d}:{s:05.2f}"
 
 
+def _extract_caption_chunks(
+    scenes: List[dict],
+    raw_durations: List[float],
+    lead_offset: float = 0.0,
+) -> List[tuple]:
+    """Split scene narration into timed 5-word caption chunks: [(start, end, text), ...]."""
+    if not scenes or len(scenes) != len(raw_durations):
+        return []
+    chunks_out: List[tuple] = []
+    cursor_t = lead_offset
+    for idx, (sc, dur) in enumerate(zip(scenes, raw_durations)):
+        raw_txt = (sc.get("script_text") or sc.get("hindi_text") or "").strip()
+        raw_txt = re.sub(r"\[[^\]]*\]|\*[^*]+\*|\([^)]{2,}\)", " ", raw_txt)
+        raw_txt = re.sub(r"\s+", " ", raw_txt).strip()
+        if raw_txt:
+            words = raw_txt.split()
+            chunks = [" ".join(words[i : i + 5]) for i in range(0, len(words), 5)]
+            total_chars = max(1, sum(len(c) for c in chunks))
+            local_t = cursor_t
+            eff_dur = max(0.5, dur - (0.35 if idx > 0 else 0.0))
+            for ch in chunks:
+                ch_dur = max(0.35, eff_dur * (len(ch) / float(total_chars)))
+                chunks_out.append((local_t, local_t + ch_dur, ch))
+                local_t += ch_dur
+        cursor_t += dur - (0.4 if idx > 0 else 0.0)
+    return chunks_out
+
+
+def _burn_edge_captions_ffmpeg(
+    video_path: str,
+    chunks: List[tuple],
+    width: int,
+    height: int,
+    temp_dir: str,
+) -> bool:
+    """Render ultra-smooth Devanagari/English captions via Edge headless transparent PNGs + FFmpeg overlay."""
+    if not chunks or not os.path.exists(video_path):
+        return False
+    edge_exe = next((p for p in (
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    ) if os.path.isfile(p)), "")
+    if not edge_exe:
+        return False
+
+    import html as _html
+    is_vertical = height > width
+    slot_h = 180 if is_vertical else 140
+    font_size = 44 if is_vertical else 38
+    bottom_y = 260 if is_vertical else 155
+    font_path = os.path.join(config.BASE_DIR, "assets", "fonts", "NotoSansDevanagari.ttf").replace("\\", "/")
+    font_face = (
+        f"@font-face {{ font-family: 'NotoDeva'; src: url('file:///{font_path}'); }}\n"
+        if os.path.isfile(font_path) else ""
+    )
+
+    cap_dir = os.path.join(temp_dir, "_edge_caps")
+    os.makedirs(cap_dir, exist_ok=True)
+    no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+    cap_items: List[tuple] = []
+
+    try:
+        batch_size = 45
+        for b_start in range(0, len(chunks), batch_size):
+            batch = chunks[b_start : b_start + batch_size]
+            total_h = slot_h * len(batch)
+            rows_html = "\n".join(
+                f'<div class="slot"><div class="cap">{_html.escape(txt)}</div></div>'
+                for _, _, txt in batch
+            )
+            html_doc = (
+                "<!DOCTYPE html><html><head><meta charset='utf-8'><style>\n"
+                f"{font_face}"
+                "* { margin:0; padding:0; box-sizing:border-box; }\n"
+                f"html, body {{ width:{width}px; height:{total_h}px; background:transparent; overflow:hidden; }}\n"
+                f".slot {{ width:{width}px; height:{slot_h}px; display:flex; align-items:center; justify-content:center; padding:0 32px; }}\n"
+                f".cap {{ font-family:'NotoDeva','Nirmala UI',sans-serif; font-size:{font_size}px; font-weight:700; "
+                "line-height:1.28; text-align:center; color:#FFD700; -webkit-text-stroke:2px #000; "
+                "paint-order:stroke fill; text-shadow:0 3px 10px rgba(0,0,0,0.9), 0 0 4px #000; }\n"
+                f"</style></head><body>{rows_html}</body></html>"
+            )
+            html_file = os.path.join(cap_dir, f"sheet_{b_start}.html")
+            sheet_png = os.path.join(cap_dir, f"sheet_{b_start}.png")
+            with open(html_file, "w", encoding="utf-8") as f:
+                f.write(html_doc)
+
+            res = subprocess.run(
+                [
+                    edge_exe, "--headless", "--disable-gpu", "--hide-scrollbars",
+                    "--default-background-color=00000000",
+                    f"--window-size={width},{total_h}",
+                    f"--screenshot={sheet_png}",
+                    f"file:///{html_file.replace(chr(92), '/')}",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+                creationflags=no_win,
+            )
+            if res.returncode != 0 or not os.path.isfile(sheet_png):
+                return False
+
+            sheet_img = Image.open(sheet_png).convert("RGBA")
+            for idx_in_b, (st, en, _) in enumerate(batch):
+                png_path = os.path.join(cap_dir, f"cap_{b_start + idx_in_b}.png")
+                sheet_img.crop((0, idx_in_b * slot_h, width, (idx_in_b + 1) * slot_h)).save(png_path)
+                cap_items.append((st, en, png_path))
+
+        if not cap_items:
+            return False
+
+        ffmpeg_exe = _get_ffmpeg_executable()
+        temp_out = video_path + ".cap.mp4"
+        cmd = [ffmpeg_exe, "-y", "-i", video_path]
+        for _, _, p in cap_items:
+            cmd.extend(["-i", p])
+
+        filters = []
+        prev_lbl = "[0:v]"
+        for i, (st, en, _) in enumerate(cap_items, start=1):
+            out_lbl = "[vout]" if i == len(cap_items) else f"[v{i}]"
+            filters.append(f"{prev_lbl}[{i}:v]overlay=0:H-{bottom_y}:enable='between(t,{st:.3f},{en:.3f})'{out_lbl}")
+            prev_lbl = out_lbl
+
+        cmd.extend([
+            "-filter_complex", ";".join(filters),
+            "-map", "[vout]", "-map", "0:a?",
+            "-c:v", "libx264", "-preset", "fast", "-c:a", "copy",
+            temp_out,
+        ])
+        fres = subprocess.run(cmd, capture_output=True, text=True, timeout=300, creationflags=no_win)
+        if fres.returncode == 0 and os.path.isfile(temp_out) and os.path.getsize(temp_out) > 50000:
+            os.replace(temp_out, video_path)
+            return True
+        if os.path.exists(temp_out):
+            os.remove(temp_out)
+    except Exception:
+        pass
+    return False
+
+
 def _write_hindi_ass_subtitles(
     scenes: List[dict],
     raw_durations: List[float],
@@ -203,7 +344,8 @@ def _write_hindi_ass_subtitles(
     lead_offset: float = 0.0,
 ) -> bool:
     """Create a synced .ass subtitle file for crisp Devanagari/English burned-in captions."""
-    if not scenes or len(scenes) != len(raw_durations):
+    chunks = _extract_caption_chunks(scenes, raw_durations, lead_offset=lead_offset)
+    if not chunks:
         return False
 
     is_vertical = height > width
@@ -229,29 +371,10 @@ def _write_hindi_ass_subtitles(
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
 
-    dialogues: List[str] = []
-    cursor_t = lead_offset
-    for idx, (sc, dur) in enumerate(zip(scenes, raw_durations)):
-        raw_txt = (sc.get("script_text") or sc.get("hindi_text") or "").strip()
-        raw_txt = re.sub(r"\[[^\]]*\]|\*[^*]+\*|\([^)]{2,}\)", " ", raw_txt)
-        raw_txt = re.sub(r"\s+", " ", raw_txt).strip()
-        if raw_txt:
-            words = raw_txt.split()
-            chunks = [" ".join(words[i : i + 5]) for i in range(0, len(words), 5)]
-            total_chars = max(1, sum(len(c) for c in chunks))
-            local_t = cursor_t
-            eff_dur = max(0.5, dur - (0.35 if idx > 0 else 0.0))
-            for ch in chunks:
-                ch_dur = max(0.35, eff_dur * (len(ch) / float(total_chars)))
-                safe_ch = ch.replace("{", "(").replace("}", ")")
-                dialogues.append(
-                    f"Dialogue: 0,{_fmt_ass_time(local_t)},{_fmt_ass_time(local_t + ch_dur)},Default,,0,0,0,,{safe_ch}"
-                )
-                local_t += ch_dur
-        cursor_t += dur - (0.4 if idx > 0 else 0.0)
-
-    if not dialogues:
-        return False
+    dialogues = [
+        f"Dialogue: 0,{_fmt_ass_time(st)},{_fmt_ass_time(en)},Default,,0,0,0,,{ch.replace('{', '(').replace('}', ')')}"
+        for st, en, ch in chunks
+    ]
     with open(ass_path, "w", encoding="utf-8-sig") as f:
         f.write(header + "\n".join(dialogues) + "\n")
     return True
@@ -415,12 +538,15 @@ def assemble_video(
         )
         final_clip.close()
 
-        # Burn in synced Devanagari/English captions (@vediclore1 storytelling style)
+        # Burn in synced Devanagari/English captions (Edge DirectWrite primary -> ASS fallback)
         if scenes:
-            ass_path = os.path.join(temp_dir, "_captions.ass")
             lead_offset = 0.35 if (cover_image_path and os.path.exists(cover_image_path)) else 0.0
-            if _write_hindi_ass_subtitles(scenes, raw_durations, width, height, ass_path, lead_offset=lead_offset):
-                _burn_subtitles_ffmpeg(output_path, ass_path)
+            chunks = _extract_caption_chunks(scenes, raw_durations, lead_offset=lead_offset)
+            burned = _burn_edge_captions_ffmpeg(output_path, chunks, width, height, temp_dir)
+            if not burned:
+                ass_path = os.path.join(temp_dir, "_captions.ass")
+                if _write_hindi_ass_subtitles(scenes, raw_durations, width, height, ass_path, lead_offset=lead_offset):
+                    _burn_subtitles_ffmpeg(output_path, ass_path)
     finally:
         for c in scene_clips:
             try:

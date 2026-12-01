@@ -220,6 +220,8 @@ def _proofread_hindi_scenes(client: OpenAI, model_name: str, scenes: List[Dict[s
 def _discover_gemini_models(api_key: str) -> List[str]:
     """Query Google Gemini /v1beta/models prioritizing currently active, working flash models."""
     preferred = [
+        "gemini-3.1-flash-lite",
+        "gemini-3.1-flash-lite-preview",
         "gemini-3.8-flash",
         "gemini-flash-lite-latest",
         "gemini-flash-latest",
