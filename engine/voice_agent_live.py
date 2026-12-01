@@ -72,7 +72,7 @@ SAMPLE_RATE = 16000
 CHANNELS = 1
 BLOCK_DURATION = 0.05  # 50 ms frames
 BLOCK_SIZE = int(SAMPLE_RATE * BLOCK_DURATION)
-SILENCE_END_SEC = 0.75
+SILENCE_END_SEC = 0.50
 MIN_SPEECH_SEC = 0.35
 MAX_UTT_SEC = 18.0
 
@@ -1083,6 +1083,10 @@ class AlexaVoiceAgent:
         data: Dict[str, Any] = {}
 
         if local_transcript and len(local_transcript) >= 2:
+            # Strip walkie-talkie end marker 'over' / 'ओवर' if user ended sentence with it
+            local_transcript = re.sub(r"[\s,।\.]+(?:over|ओवर)[\s,।\.!?]*$", "", local_transcript, flags=re.IGNORECASE).strip()
+            if not local_transcript or len(local_transcript) < 2:
+                return
             if not is_text_mode:
                 # Local echo shield & wake-word gate BEFORE calling any LLM (0 API calls!)
                 if self.last_reply:
@@ -1376,6 +1380,8 @@ class AlexaVoiceAgent:
                 self.hud.push_state("ready", 0.15, status_sub="READY • सुनने के लिए तैयार — 'Dhaara' बोलें")
             print("  [READY — GREEN LIGHT] 'Dhaara' bolkar shuru karein!\n")
 
+            from collections import deque
+            pre_roll = deque(maxlen=12)  # 0.6s pre-roll so initial 'Dhaara' wake word is never clipped
             speaking = False
             frames_buf: List[np.ndarray] = []
             silence_blocks = 0
@@ -1388,17 +1394,22 @@ class AlexaVoiceAgent:
                     try:
                         blk = audio_q.get(timeout=0.3)
                         if self.paused or self.is_speaking or self.is_processing:
+                            pre_roll.clear()
                             continue
                         rms = float(np.sqrt(np.mean(blk.astype(np.float32) ** 2)))
                         active_thresh = speech_thresh * (1.45 if self.music_playing else 1.0)
 
                         if rms > active_thresh:
+                            if not speaking:
+                                frames_buf = list(pre_roll)
                             speaking = True
                             silence_blocks = 0
                             frames_buf.append(blk)
                             if self.hud:
                                 lvl = min(1.0, rms / max(1.0, active_thresh * 3.0))
                                 self.hud.push_state("listening", lvl, status_sub="LISTENING • धारा सुन रही है...")
+                        elif not speaking:
+                            pre_roll.append(blk)
                         elif speaking:
                             frames_buf.append(blk)
                             silence_blocks += 1
