@@ -155,8 +155,8 @@ def _build_and_verify_one(
     )
 
     # Stage 3: Final Rendered Video & Thumbnail QA BEFORE spending YouTube quota
-    min_dur = 18.0 if is_short else 420.0
-    max_dur = 58.0 if is_short else 900.0
+    min_dur = 61.0 if is_short else 420.0
+    max_dur = 118.0 if is_short else 900.0
     v_ok, v_meta, v_reason = qa_check_video(out_mp4, out_thumb, exp_w, exp_h, min_duration=min_dur, max_duration=max_dur)
     if not v_ok:
         print(f"  [QA Video FAIL — UPLOAD BLOCKED] {v_reason}")
@@ -234,7 +234,7 @@ def run_daily_batch(
     topics = fetch_trending_topics(count=total_needed + 4, geo="IN", language=language, api_key=api_key)
     print(f"Fetched {len(topics)} niche trending topics: {topics}")
 
-    slots = [("9:16 YouTube Shorts", 3, True)] * int(num_shorts) + [("16:9 YouTube Long", 14, False)] * int(num_long)
+    slots = [("9:16 YouTube Shorts", 6, True)] * int(num_shorts) + [("16:9 YouTube Long", 14, False)] * int(num_long)
     batch_dir = os.path.join(config.OUTPUT_DIR, "auto_batch_" + datetime.datetime.now().strftime("%Y%m%d_%H%M%S"))
     os.makedirs(batch_dir, exist_ok=True)
     log_path = os.path.join(config.OUTPUT_DIR, "auto_agent_last.log")

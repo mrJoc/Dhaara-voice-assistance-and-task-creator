@@ -1022,20 +1022,20 @@ class AlexaVoiceAgent:
             return ""
 
     def _build_local_prompt(self, transcript: str) -> str:
-        """Compact, focused Hindi prompt for gemma3:4b so it stays accurate and respectful ('आप')."""
+        """Compact, natural everyday Hinglish/Hindi prompt for gemma3:4b."""
         lt = (transcript or "").lower()
         include_proj = any(k in lt for k in ("project", "प्रोजेक्ट", "कोड", "code", "video", "वीडियो", "app", "एप्लीकेशन", "सॉफ्टवेयर", "software"))
         ctx = f"\nPROJECT CONTEXT:\n{get_project_context(self.project_dirs)[:1200]}" if include_proj else ""
         return (
-            f"Tum 'धारा' ho — {self.owner_name} ji ki smart, warm, respectful female Hindi AI assistant.\n"
+            f"Tum 'धारा' ho — {self.owner_name} ji ki smart, warm, friendly female AI assistant.\n"
             "STRICT RULES:\n"
-            "1. Hamesha aadar-samaan se 'आप' ('पूछिए', 'बताइए', 'कर सकते हैं') bolo — KABHI 'तुम' ya 'तू' mat bolo!\n"
-            "2. SIRF abhi pooche gaye sawal ka seedha, chhota (1-3 vaakya) shuddh Devanagari Hindi me jawab do.\n"
+            "1. Hamesha aadar se 'आप' ('पूछिए', 'बताइए', 'कर सकते हैं') bolo — KABHI 'तुम' ya 'तू' mat bolo!\n"
+            "2. Aam bol-chaal ki natural Hinglish-Hindi (Devanagari script me, jaise roz baat karte hain — zaroori English shabd jaise स्क्रिप्ट, स्टोरी, आइडिया, एप्लीकेशन, मार्केटिंग aaram se use karo) me seedha, chhota (2-4 vaakya) jawab do.\n"
             "3. Kabhi 'नमस्ते', apna naam 'धारा', ya user ka sawal dobara repeat MAT karo.\n"
-            "4. Pichhle kisi alag topic (jaise purane actor/mausam/news) ko naye sawal me mat milao.\n"
+            "4. Pichhle kisi alag topic ko naye sawal me mat milao.\n"
             "5. Agar user Weather/Mausam, Gold/Silver/Share Price, India News, Music/Gaana, ya Latest Movie/Web info maange to 'live_query' zaroor bharo.\n"
-            "6. Return STRICT JSON only:\n"
-            '{"transcript": "...", "reply_hinglish": "शूद्ध हिंदी में सीधा जवाब", '
+            "6. Return STRICT JSON only (replace placeholders with your real answer):\n"
+            '{"transcript": "<user text>", "reply_hinglish": "<your actual 2-4 sentence reply in natural conversational Hindi/Hinglish>", '
             '"live_query": null or {"type": "weather"|"stock_price"|"india_news"|"web_search"|"play_music"|"music_control", "query": "..."}, '
             '"proposed_action": null or {"type": "run_auto_publisher"|"install_live_tool"|"build_with_antigravity", "summary": "...", "params": {...}}}'
             f"{ctx}"
@@ -1176,7 +1176,7 @@ class AlexaVoiceAgent:
                     self.hud.push_state("standby", 0.0, status_sub="ERROR • फिर से बोलें")
                 return
 
-        transcript = str(data.get("transcript") or "").strip()
+        transcript = (local_transcript or str(data.get("transcript") or "")).strip()
         if not transcript or len(transcript) < 2:
             return
         # Strong echo shield: ignore if transcript echoes Dhaara's own recent speech

@@ -277,7 +277,7 @@ def generate_script_and_scenes(
 
     is_short = "9:16" in video_format
     word_guide = (
-        "22 to 30 words per scene (for a punchy 25-50 second YouTube Short)"
+        "30 to 38 words per scene (for a rich 70-95 second YouTube Short)"
         if is_short
         else "85 to 110 words per scene (for an in-depth 8-10 minute YouTube documentary video)"
     )
