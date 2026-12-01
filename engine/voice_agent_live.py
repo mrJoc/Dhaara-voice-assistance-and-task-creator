@@ -1144,6 +1144,34 @@ class AlexaVoiceAgent:
                         return
                 has_wake_local = any(w in local_transcript.lower() for w in WAKE_WORDS)
                 in_followup = time.time() < self.awake_until
+                lt_low = local_transcript.lower()
+                is_direct_music_ctrl = any(k in lt_low for k in (
+                    "गाना बंद", "गाना पॉज", "गाना रोको", "गाना रोक", "म्यूजिक बंद", "म्यूजिक पॉज",
+                    "पॉज करो", "बंद करो", "नेक्स्ट गाना", "अगला गाना", "गाना बदलो", "गाना चालू", "वापस चलाओ",
+                    "आवाज़ कम", "आवाज कम", "आवाज़ बढ़ा", "आवाज बढ़ा", "वॉल्यूम",
+                    "stop music", "pause music", "pause song", "stop song", "next song",
+                ))
+                if is_direct_music_ctrl:
+                    cmd_q = "pause" if any(k in lt_low for k in ("पॉज", "pause")) else (
+                        "stop" if any(k in lt_low for k in ("बंद", "रोक", "stop")) else (
+                            "next" if any(k in lt_low for k in ("नेक्स्ट", "अगला", "बदलो", "next")) else (
+                                "resume" if any(k in lt_low for k in ("चालू", "वापस", "resume")) else (
+                                    "vol_down" if any(k in lt_low for k in ("कम", "down")) else (
+                                        "vol_up" if any(k in lt_low for k in ("बढ़ा", "up")) else local_transcript
+                                    )
+                                )
+                            )
+                        )
+                    )
+                    ctrl_msg = control_music(cmd_q)
+                    if cmd_q in ("stop", "pause"):
+                        self.music_playing = False
+                    if ctrl_msg:
+                        print(f"[MUSIC CTRL] {ctrl_msg}")
+                        if self.hud:
+                            self.hud.push_log(f"Dhaara: {ctrl_msg}")
+                        self._speak(ctrl_msg, use_kore=False)
+                    return
                 if not has_wake_local and not in_followup and not self.pending_action:
                     print(f"  [IGNORED — 'Dhaara' bolein] ({local_transcript})")
                     if self.hud:
@@ -1461,6 +1489,8 @@ class AlexaVoiceAgent:
                             if not speaking:
                                 frames_buf = list(pre_roll)
                             speaking = True
+                            if self.music_playing:
+                                globals()["_MUSIC_DUCKED"] = True
                             silence_blocks = 0
                             frames_buf.append(blk)
                             if self.hud:
@@ -1483,6 +1513,7 @@ class AlexaVoiceAgent:
                                     try:
                                         self._handle_utterance(utt)
                                     finally:
+                                        globals()["_MUSIC_DUCKED"] = False
                                         self.is_processing = False
                                         if self.hud:
                                             sub = "ACTIVE • बोलिए..." if time.time() < self.awake_until else "READY • सुनने के लिए तैयार — 'Dhaara' बोलें"
