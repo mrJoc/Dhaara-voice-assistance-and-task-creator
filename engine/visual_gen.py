@@ -480,8 +480,22 @@ def _fetch_script_matched_image(
         if _fetch_openverse_image(sport_q, width, height, scene_index, out_path, used_urls=used_urls):
             return out_path
 
-    # 3. Primary 2D Animated Storytelling Art via Pollinations Flux (strictly script-matched)
     art_prompt = prompt if "2d" in (prompt or "").lower() else f"2D animated illustration art style, rich vibrant cel-shaded storytelling artwork, {prompt}"
+    # 3. Local ComfyUI AnimateDiff GPU video/art (always topic-matched, real moving animation!)
+    try:
+        if comfyui_client.is_comfyui_available():
+            base_out = os.path.splitext(out_path)[0] + "_comfy"
+            c_media = comfyui_client.generate_video_for_scene(art_prompt, width, height, base_out, prefer_image_only=False)
+            if c_media and os.path.exists(c_media):
+                if c_media.lower().endswith(".mp4"):
+                    return c_media
+                fitted = _fit_image_to_resolution(Image.open(c_media), width, height)
+                fitted.save(out_path, format="JPEG", quality=92)
+                return out_path
+    except Exception:
+        pass
+
+    # 4. Custom topic-matched 2D Animated Art via Pollinations Flux (no random stock/Picsum!)
     encoded_prompt = urllib.parse.quote(art_prompt, safe="")
     req_h = height + 64
     pollinations_url = (
@@ -498,18 +512,6 @@ def _fetch_script_matched_image(
             fitted = _fit_image_to_resolution(img, width, height)
             fitted.save(out_path, format="JPEG", quality=92)
             return out_path
-    except Exception:
-        pass
-
-    # 4. Local ComfyUI GPU 2D Animated Art fallback (always topic-matched) -> Openverse/Wikimedia -> Stylized Bokeh
-    try:
-        if comfyui_client.is_comfyui_available():
-            base_out = os.path.splitext(out_path)[0] + "_comfy"
-            c_img = comfyui_client.generate_video_for_scene(art_prompt, width, height, base_out, prefer_image_only=True)
-            if c_img and os.path.exists(c_img):
-                fitted = _fit_image_to_resolution(Image.open(c_img), width, height)
-                fitted.save(out_path, format="JPEG", quality=92)
-                return out_path
     except Exception:
         pass
 
@@ -568,14 +570,14 @@ def generate_visuals(
                 visual_paths.append(out_mp4)
             elif place_q:
                 out_jpg = os.path.join(temp_dir, f"scene_{idx + 1}.jpg")
-                _fetch_script_matched_image(prompt, width, height, idx, out_jpg, script_text=script_txt, used_urls=used_urls)
-                visual_paths.append(out_jpg)
+                actual_media = _fetch_script_matched_image(prompt, width, height, idx, out_jpg, script_text=script_txt, used_urls=used_urls)
+                visual_paths.append(actual_media)
             elif _fetch_freevideobacks_motion(keywords, width, height, idx, out_mp4, used_urls=used_urls):
                 visual_paths.append(out_mp4)
             else:
                 out_jpg = os.path.join(temp_dir, f"scene_{idx + 1}.jpg")
-                _fetch_script_matched_image(prompt, width, height, idx, out_jpg, script_text=script_txt, used_urls=used_urls)
-                visual_paths.append(out_jpg)
+                actual_media = _fetch_script_matched_image(prompt, width, height, idx, out_jpg, script_text=script_txt, used_urls=used_urls)
+                visual_paths.append(actual_media)
         else:
             combined_low = f"{prompt} {script_txt}".lower()
             is_myth_story = any(
@@ -591,8 +593,8 @@ def generate_visuals(
                     "expressive epic storytelling artwork, " + prompt
                 )
                 out_path = os.path.join(temp_dir, f"scene_{idx + 1}.jpg")
-                _fetch_script_matched_image(myth_prompt, width, height, idx, out_path, script_text=script_txt, used_urls=used_urls)
-                visual_paths.append(out_path)
+                actual_media = _fetch_script_matched_image(myth_prompt, width, height, idx, out_path, script_text=script_txt, used_urls=used_urls)
+                visual_paths.append(actual_media)
                 continue
 
             out_mp4 = os.path.join(temp_dir, f"scene_{idx + 1}.mp4")
@@ -602,14 +604,14 @@ def generate_visuals(
             # If place/state/country mentioned, try photo or Map Pin first; otherwise @Freevideobacks motion graphics
             if place_q:
                 out_path = os.path.join(temp_dir, f"scene_{idx + 1}.jpg")
-                _fetch_script_matched_image(prompt, width, height, idx, out_path, script_text=script_txt, used_urls=used_urls)
-                visual_paths.append(out_path)
+                actual_media = _fetch_script_matched_image(prompt, width, height, idx, out_path, script_text=script_txt, used_urls=used_urls)
+                visual_paths.append(actual_media)
                 continue
             if _fetch_freevideobacks_motion(keywords, width, height, idx, out_mp4, used_urls=used_urls):
                 visual_paths.append(out_mp4)
                 continue
             out_path = os.path.join(temp_dir, f"scene_{idx + 1}.jpg")
-            _fetch_script_matched_image(prompt, width, height, idx, out_path, script_text=script_txt, used_urls=used_urls)
-            visual_paths.append(out_path)
+            actual_media = _fetch_script_matched_image(prompt, width, height, idx, out_path, script_text=script_txt, used_urls=used_urls)
+            visual_paths.append(actual_media)
 
     return visual_paths

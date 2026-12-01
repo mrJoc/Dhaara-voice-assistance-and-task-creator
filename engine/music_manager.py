@@ -198,10 +198,8 @@ def get_background_music_track(
                 fresh = [c for c in candidates if c not in used_tracks]
                 track = random.choice(fresh or candidates) if candidates else None
                 if not track:
-                    track = os.path.join(temp_dir, f"bgm_pad_{idx}.wav")
-                    _generate_ambient_pad(mood_key, dur, track)
-                else:
-                    used_tracks.add(track)
+                    continue
+                used_tracks.add(track)
                 seg_wav = os.path.join(temp_dir, f"_bgm_seg_{idx}.wav")
                 fade_d = min(0.6, dur * 0.25)
                 fade_out_st = max(0.1, dur - fade_d)
@@ -237,10 +235,7 @@ def get_background_music_track(
     if local_track:
         return local_track, resolved_mood
 
-    os.makedirs(temp_dir, exist_ok=True)
-    pad_path = os.path.join(temp_dir, f"bgm_{mood_key}.wav")
-    _generate_ambient_pad(mood_key, duration_sec, pad_path)
-    return pad_path, f"{resolved_mood} (Ambient Pad)"
+    return None, "No Background Music"
 
 
 def mix_voice_with_bgm(
