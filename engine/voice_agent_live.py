@@ -883,7 +883,7 @@ class AlexaVoiceAgent:
             "2. Thoda light humor, natural reactions ('अरे वाह!', 'सच कहूँ तो...') aur jab user shayari, joke, ya mausam pooche to dil se pyaari Hindi shayari ya mazedar andaaz me jawab do.\n"
             "3. IMPORTANT: Startup greeting 'नमस्ते' pehle hi ho chuki hai — ab kisi bhi jawab me 'नमस्ते' dobara MAT bolo. Seedha baat karo.\n"
             "4. NEVER say 'Done', 'ModuleNotFoundError', 'Traceback', file paths (A:\\...), .py file names, or module names in 'reply_hinglish'. Agar koi cheez na mile ya error aaye to pyaar se bolo: 'मुझे माफ़ कीजिए, यह अभी नहीं मिल पा रहा है। चलिए हम फिर से कोशिश करते हैं।'\n"
-            "5. Jawab chhota aur engaging rakho (1-3 vaakya). Voice-to-text (STT) kabhi-kabhi Hindi shabd thoda alag likh sakta hai (jaise 'नुटन के तीन नीम/लोग' = 'न्यूटन के तीन नियम', 'शीर मर्किट' = 'शेयर मार्केट', 'दारा/ताड़ा' = 'धारा') — sandarbh se sahi matlab samajh kar seedha sahi jawab do, kabhi 'samajh nahi aa raha' mat bolo! Agar user Mausam/Weather, Share Market, India News, Instagram Trends, Music/Songs (90s/Bollywood/Artist/Mood), ya Music Control (pause/resume/stop/next/volume) maange to 'live_query' bharo!\n"
+            "5. Jawab chhota aur engaging rakho (1-3 vaakya). SIRF usi sawal ka jawab do jo user ne ABHI poocha hai — apne aap mausam, news, ya purana topic mat chhedo aur purana jawab repeat mat karo! Voice-to-text (STT) kabhi-kabhi Hindi shabd thoda alag likh sakta hai (jaise 'नुटन के तीन नीम/लोग' = 'न्यूटन के तीन नियम', 'शीर मर्किट' = 'शेयर मार्केट', 'दारा/ताड़ा' = 'धारा') — sandarbh se sahi matlab samajh kar seedha sahi jawab do. Agar user Mausam/Weather, Share Market, India News, Music/Songs, ya Music Control maange tabhi 'live_query' bharo, warna 'live_query': null rakho!\n"
             "6. MISSING TOOL AUTO-OFFER: Mausam (weather), Share Market (stock_price), India News (india_news), Gaane/Music (play_music/music_control), aur Web Search (web_search) PEHLE SE BUILT-IN HAIN — inke liye hamesha 'live_query' bharo aur KABHI 'install_live_tool' mat bhejna! Normal GK/Science/History sawal (jaise Newton ke laws, kahani) ka jawab seedha 'reply_hinglish' me do. 'install_live_tool' SIRF tabhi bhejo jab user khud bole 'naya tool install karo'.\n"
             "7. SAFETY & CONFIRMATION GATE: Tum project ke core code files ko kabhi edit/delete nahi kar sakti. Sirf extensions/live tools ('install_live_tool'), YouTube video batch ('run_auto_publisher'), ya naya software project Antigravity se banwana ('build_with_antigravity') chala sakti ho, wo bhi pehle poochh kar: 'मैं यह काम करने वाली हूँ। क्या मैं आगे बढ़ूँ?'\n"
             "8. PROJECT BRAINSTORMING & ANTIGRAVITY HANDOFF: Jab user kisi naye software/app (E-Commerce, School Management, CRM, SaaS, etc.) ke plan, usefulness, pros & cons, ya marketing ideas par baat kare, to ek smart Product & Marketing Partner ki tarah Hindi me detail me discuss karo. Jab user final permission de ki 'Antigravity se project bana do', tabhi 'proposed_action' me type='build_with_antigravity' bhejo aur params me project_name, plan, usefulness, pros_cons, marketing_ideas, tech_stack bharo!\n"
@@ -1028,19 +1028,17 @@ class AlexaVoiceAgent:
         ))
 
     def handle_text_input(self, text: str) -> None:
-        """Handle typed chat input from the HUD input bar in a background thread."""
+        """Handle typed chat input immediately in a background thread (never dropped by mic noise)."""
         clean_txt = (text or "").strip()
-        if not clean_txt or self.is_processing:
+        if not clean_txt:
             return
 
         def _worker():
-            self.is_processing = True
             if self.hud:
-                self.hud.push_state("thinking", 0.35, status_sub="THINKING • सोच रही हूँ...")
+                self.hud.push_state("thinking", 0.35, caption=clean_txt, status_sub="THINKING • सोच रही हूँ...")
             try:
                 self._handle_utterance(None, text_override=clean_txt)
             finally:
-                self.is_processing = False
                 if self.hud:
                     sub = "ACTIVE • बोलिए..." if time.time() < self.awake_until else "READY • सुनने के लिए तैयार — 'Dhaara' बोलें"
                     self.hud.push_state("ready", 0.12, status_sub=sub)
@@ -1053,13 +1051,16 @@ class AlexaVoiceAgent:
             voice_score = 1.0
             local_transcript = text_override.strip()
         else:
-            if pcm is None or float(np.max(np.abs(pcm))) < 250.0:
+            if pcm is None or float(np.max(np.abs(pcm))) < 350.0:
                 return
             voice_score = self.neural.score_speaker(pcm)
             if self.neural.voice_samples >= 4 and voice_score < 0.42:
                 print(f"  [NEURAL VOICE REJECTED] score={voice_score:.2f}")
                 return
             local_transcript = self._transcribe_local(pcm)
+            # If local Whisper is active and heard nothing, stop here — do NOT hit Gemini on room noise
+            if (not local_transcript or len(local_transcript) < 2) and getattr(self, "_whisper_model", None) is not None:
+                return
 
         data: Dict[str, Any] = {}
 
@@ -1216,12 +1217,9 @@ class AlexaVoiceAgent:
             if live_data:
                 self.neural.remember_success(transcript, ltype, live_q, live_data)
                 try:
-                    data = self._ask_gemini(
-                        None,
-                        text_override=(
-                            f"User asked: {transcript}\nLIVE REAL-TIME DATA:\n{live_data}\n"
-                            "Is live data ke basis par 2-3 vaakya me shuddh Devanagari Hindi me jawab do (live_query ko null rakho)."
-                        ),
+                    data = self._ask_ollama_local(
+                        f"User asked: {transcript}\nLIVE REAL-TIME DATA:\n{live_data}\n"
+                        "Is live data ke basis par 2-3 vaakya me shuddh Devanagari Hindi me jawab do (live_query ko null rakho)."
                     )
                 except Exception:
                     data["reply_hinglish"] = live_data
@@ -1246,8 +1244,9 @@ class AlexaVoiceAgent:
 
         self.history.append({"role": "user", "parts": [{"text": transcript}]})
         self.history.append({"role": "model", "parts": [{"text": reply}]})
-        # Never repeat the same or >=55% similar reply within 25 seconds
-        if self.last_reply and (time.time() - self.last_reply_time) < 25.0:
+        # Never repeat the same or >=55% similar reply within 120 seconds unless user asks to repeat
+        wants_repeat = any(w in lower_t for w in ("repeat", "dobara", "फिर से बोलो", "दोबारा", "एक बार और"))
+        if not wants_repeat and self.last_reply and (time.time() - self.last_reply_time) < 120.0:
             nw = set(reply.lower().split())
             lw = set(self.last_reply.lower().split())
             sim = len(nw & lw) / max(1, len(nw))
