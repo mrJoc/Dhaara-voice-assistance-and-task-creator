@@ -269,10 +269,52 @@ def fetch_india_news(limit: int = 5) -> str:
     return ""
 
 
-def fetch_live_web_answer(query: str, model_name: str = "gemini-flash-latest") -> str:
-    """Use Gemini Google Search grounding (or Google Trends India RSS fallback) for live trends/web queries."""
+def fetch_live_web_answer(query: str, model_name: str = "gemini-3.1-flash-lite") -> str:
+    """Fetch live web answer via Free Google News Search RSS (0 quota), Google Trends (for trends), or Gemini fallback."""
+    import urllib.parse
+    import xml.etree.ElementTree as ET
+
+    clean_q = re.sub(r"\b(?:dhaara|dhara|dara|thara|over|batao|check\s+karke)\b|धारा|धरा|दारा|दरा|तारा|ताड़ा|ओवर|बताओ|चेक\s+करके", " ", query or "", flags=re.IGNORECASE)
+    clean_q = re.sub(r"\s+", " ", clean_q).strip() or (query or "").strip()
+    q_low = clean_q.lower()
+
+    # 1. Google Trends India RSS ONLY if user explicitly asks for trends/trending
+    if any(w in q_low for w in ("trend", "trending", "ट्रेंड", "ट्रेंडिंग", "वायरल", "viral")):
+        try:
+            tr = requests.get("https://trends.google.com/trending/rss?geo=IN", headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
+            if tr.status_code == 200 and tr.content:
+                root = ET.fromstring(tr.content)
+                items = [i.findtext("title", "").strip() for i in root.findall(".//item")[:6]]
+                items = [x for x in items if x]
+                if items:
+                    return "भारत में अभी ये विषय ट्रेंड कर रहे हैं: " + ", ".join(items)
+        except Exception:
+            pass
+
+    # 2. Free Real-Time Google News Search RSS (Hindi + India English, 0 Gemini quota)
+    for hl, ceid in (("hi", "IN:hi"), ("en-IN", "IN:en")):
+        try:
+            enc = urllib.parse.quote(clean_q)
+            sr = requests.get(
+                f"https://news.google.com/rss/search?q={enc}&hl={hl}&gl=IN&ceid={ceid}",
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=10,
+            )
+            if sr.status_code == 200 and sr.content:
+                root = ET.fromstring(sr.content)
+                titles = []
+                for item in root.findall(".//item")[:5]:
+                    t = (item.findtext("title") or "").strip()
+                    if t:
+                        titles.append(t.split(" - ")[0].strip())
+                if titles:
+                    return "ताज़ा वेब जानकारी:\n- " + "\n- ".join(titles)
+        except Exception:
+            pass
+
+    # 3. Gemini Search Grounding fallback (only if RSS returned nothing)
     payload = {
-        "contents": [{"role": "user", "parts": [{"text": f"Answer briefly in 2-3 sentences in pure Devanagari Hindi (no markdown, no URLs): {query}"}]}],
+        "contents": [{"role": "user", "parts": [{"text": f"Answer briefly in 2-3 sentences in pure Devanagari Hindi (no markdown, no URLs): {clean_q}"}]}],
         "tools": [{"google_search": {}}],
         "generationConfig": {"temperature": 0.4},
     }
@@ -284,19 +326,6 @@ def fetch_live_web_answer(query: str, model_name: str = "gemini-flash-latest") -
             txt = " ".join(p.get("text", "") for p in parts if p.get("text")).strip()
             if txt:
                 return txt[:700]
-    except Exception:
-        pass
-
-    # Fallback: Google Trends India live RSS (works reliably for trending topics)
-    try:
-        import xml.etree.ElementTree as ET
-        tr = requests.get("https://trends.google.com/trending/rss?geo=IN", headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
-        if tr.status_code == 200 and tr.content:
-            root = ET.fromstring(tr.content)
-            items = [i.findtext("title", "").strip() for i in root.findall(".//item")[:6]]
-            items = [x for x in items if x]
-            if items:
-                return "भारत में अभी ये विषय ट्रेंड कर रहे हैं: " + ", ".join(items)
     except Exception:
         pass
     return ""
