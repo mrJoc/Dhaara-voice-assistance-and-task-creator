@@ -1341,7 +1341,33 @@ class AlexaVoiceAgent:
                 print("\n[JARVIS] Band ho raha hoon. Alvida!")
 
 
+_SINGLE_INSTANCE_MUTEX = None
+
+
+def _ensure_single_instance() -> bool:
+    """Allow only one Dhaara instance at a time on Windows; focus existing window if already open."""
+    global _SINGLE_INSTANCE_MUTEX
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        u32 = ctypes.windll.user32
+        _SINGLE_INSTANCE_MUTEX = k32.CreateMutexW(None, False, "Local\\DhaaraVoiceAgentSingleInstance")
+        if k32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+            hwnd = u32.FindWindowW(None, "DHAARA // ROBOTIC AI CORE")
+            if hwnd:
+                u32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                u32.SetForegroundWindow(hwnd)
+            return False
+    except Exception:
+        pass
+    return True
+
+
 if __name__ == "__main__":
+    if not _ensure_single_instance():
+        sys.exit(0)
     import argparse
     parser = argparse.ArgumentParser(description="JARVIS — Alexa-Style Hands-Free Hindi Voice Agent")
     parser.add_argument(
