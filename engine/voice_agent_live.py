@@ -92,8 +92,9 @@ def _clean_spoken_hindi(text: str) -> str:
     cleaned = re.sub(r"\b[\w\-]+\.(py|json|log|mp4|mp3|bat|lnk)\b", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\b(ModuleNotFoundError|FileNotFoundError|Traceback|Exception|Error)\b[:\s]*", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\bdone[!.,:]*\b", "", cleaned, flags=re.IGNORECASE)
-    # Strip any repeated Namaste greeting after startup
+    # Strip any repeated Namaste greeting or echoed self-name 'धारा/Dhaara' at start
     cleaned = re.sub(r"^\s*(नमस्ते|namaste)(\s+[^,!।]{1,35})?[,!।:\s]*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"^\s*(धारा|dhaara|dhara)[,!।:\s]+", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"[*_`#>]+", "", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return re.sub(r"^[\s!.,:]+", "", cleaned).strip()
@@ -910,7 +911,7 @@ class AlexaVoiceAgent:
             "PERSONALITY & RULES:\n"
             f"1. Owner ka naam '{self.owner_name}' hai. Ek zinda-dil, pyaare insaan ki tarah shuddh Devanagari Hindi me female tone me baat karo ('कर रही हूँ', 'सुनाती हूँ') — bilkul machine jaisa mat bolo!\n"
             "2. Thoda light humor, natural reactions ('अरे वाह!', 'सच कहूँ तो...') aur jab user shayari, joke, ya mausam pooche to dil se pyaari Hindi shayari ya mazedar andaaz me jawab do.\n"
-            "3. IMPORTANT: Startup greeting 'नमस्ते' pehle hi ho chuki hai — ab kisi bhi jawab me 'नमस्ते' dobara MAT bolo. Seedha baat karo.\n"
+            "3. IMPORTANT: Startup greeting 'नमस्ते' pehle hi ho chuki hai — ab kisi bhi jawab me 'नमस्ते' dobara MAT bolo, apna naam 'धारा' / 'Dhaara' bhi MAT bolo, aur user ka poocha hua sawal dobara repeat MAT karo. Seedha sidha jawab do.\n"
             "4. NEVER say 'Done', 'ModuleNotFoundError', 'Traceback', file paths (A:\\...), .py file names, or module names in 'reply_hinglish'. Agar koi cheez na mile ya error aaye to pyaar se bolo: 'मुझे माफ़ कीजिए, यह अभी नहीं मिल पा रहा है। चलिए हम फिर से कोशिश करते हैं।'\n"
             "5. Jawab chhota aur engaging rakho (1-3 vaakya). SIRF usi sawal ka jawab do jo user ne ABHI poocha hai — apne aap mausam, news, ya purana topic mat chhedo aur purana jawab repeat mat karo! Voice-to-text (STT) kabhi-kabhi Hindi shabd thoda alag likh sakta hai (jaise 'नुटन के तीन नीम/लोग' = 'न्यूटन के तीन नियम', 'शीर मर्किट' = 'शेयर मार्केट', 'दारा/ताड़ा' = 'धारा') — sandarbh se sahi matlab samajh kar seedha sahi jawab do. Agar user Mausam/Weather, Share Market, India News, Music/Songs, ya Music Control maange tabhi 'live_query' bharo, warna 'live_query': null rakho!\n"
             "6. MISSING TOOL AUTO-OFFER: Mausam (weather), Share Market (stock_price), India News (india_news), Gaane/Music (play_music/music_control), aur Web Search (web_search) PEHLE SE BUILT-IN HAIN — inke liye hamesha 'live_query' bharo aur KABHI 'install_live_tool' mat bhejna! Normal GK/Science/History sawal (jaise Newton ke laws, kahani) ka jawab seedha 'reply_hinglish' me do. 'install_live_tool' SIRF tabhi bhejo jab user khud bole 'naya tool install karo'.\n"
