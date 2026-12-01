@@ -49,6 +49,15 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE_DIR))
 load_dotenv(BASE_DIR / ".env")
 
+if sys.stdout is None or sys.stderr is None:
+    _log_dir = BASE_DIR / "engine" / "dhaara_memory"
+    _log_dir.mkdir(parents=True, exist_ok=True)
+    _log_fh = open(_log_dir / "dhaara_debug.log", "a", encoding="utf-8", buffering=1)
+    if sys.stdout is None:
+        sys.stdout = _log_fh
+    if sys.stderr is None:
+        sys.stderr = _log_fh
+
 from engine.audio_mastering import _get_ffmpeg_executable
 from engine.dhaara_neural import DhaaraNeuralCore
 from engine.script_gen import _discover_gemini_models, _extract_json_payload
@@ -917,10 +926,13 @@ class AlexaVoiceAgent:
             segments, _ = self._whisper_model.transcribe(
                 audio_f32,
                 beam_size=1,
-                vad_filter=True,
+                vad_filter=False,
                 initial_prompt="नमस्ते धारा, Dhaara, मौसम, गाना चलाओ, शायरी सुनाओ, जोक सुनाओ, प्रोजेक्ट प्लान।",
             )
-            return " ".join(s.text.strip() for s in segments if s.text).strip()
+            txt = " ".join(s.text.strip() for s in segments if s.text).strip()
+            if txt:
+                print(f"[LOCAL STT] {txt}")
+            return txt
         except Exception as exc:
             print(f"[LOCAL STT WARN] {exc}")
             return ""
