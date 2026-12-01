@@ -933,17 +933,19 @@ class AlexaVoiceAgent:
         raise RuntimeError(last_err)
 
     def _transcribe_local(self, pcm: np.ndarray) -> str:
-        """Transcribe Hindi/Hinglish speech locally using faster-whisper (0 Gemini quota)."""
+        """Transcribe Hindi/Hinglish speech locally using faster-whisper base (fast, 0 Gemini quota)."""
         try:
             if not hasattr(self, "_whisper_model") or self._whisper_model is None:
                 from faster_whisper import WhisperModel
-                self._whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
+                self._whisper_model = WhisperModel("base", device="cpu", compute_type="int8")
             audio_f32 = pcm.astype(np.float32) / 32768.0
             segments, _ = self._whisper_model.transcribe(
                 audio_f32,
                 beam_size=1,
                 vad_filter=False,
-                initial_prompt="नमस्ते धारा, Dhaara, मौसम, गाना चलाओ, शायरी सुनाओ, जोक सुनाओ, प्रोजेक्ट प्लान।",
+                condition_on_previous_text=False,
+                no_speech_threshold=0.65,
+                log_prob_threshold=-1.0,
             )
             txt = " ".join(s.text.strip() for s in segments if s.text).strip()
             if txt:
@@ -961,7 +963,7 @@ class AlexaVoiceAgent:
             txt = " ".join(str(p.get("text", "")) for p in (h.get("parts") or []) if isinstance(p, dict)).strip()
             if txt:
                 msgs.append({"role": role, "content": txt})
-        msgs.append({"role": "user", "content": f"User ne kaha: {transcript}\nReturn STRICT JSON only."})
+        msgs.append({"role": "user", "content": transcript})
 
         last_err = "Ollama unavailable"
         for ol_model in ("gemma3:4b", "qwen2.5:latest"):
@@ -1008,6 +1010,8 @@ class AlexaVoiceAgent:
         ))
 
     def _handle_utterance(self, pcm: np.ndarray) -> None:
+        if float(np.max(np.abs(pcm))) < 250.0:
+            return
         voice_score = self.neural.score_speaker(pcm)
         if self.neural.voice_samples >= 4 and voice_score < 0.42:
             print(f"  [NEURAL VOICE REJECTED] score={voice_score:.2f}")
@@ -1292,7 +1296,7 @@ class AlexaVoiceAgent:
                 try:
                     if not hasattr(self, "_whisper_model") or self._whisper_model is None:
                         from faster_whisper import WhisperModel
-                        self._whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
+                        self._whisper_model = WhisperModel("base", device="cpu", compute_type="int8")
                 except Exception:
                     pass
 
