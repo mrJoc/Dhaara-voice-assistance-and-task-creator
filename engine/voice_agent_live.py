@@ -1027,31 +1027,57 @@ class AlexaVoiceAgent:
             "video banao", "वीडियो बनाओ", "शॉर्ट्स बनाओ", "shorts banao",
         ))
 
-    def _handle_utterance(self, pcm: np.ndarray) -> None:
-        if float(np.max(np.abs(pcm))) < 250.0:
-            return
-        voice_score = self.neural.score_speaker(pcm)
-        if self.neural.voice_samples >= 4 and voice_score < 0.42:
-            print(f"  [NEURAL VOICE REJECTED] score={voice_score:.2f}")
+    def handle_text_input(self, text: str) -> None:
+        """Handle typed chat input from the HUD input bar in a background thread."""
+        clean_txt = (text or "").strip()
+        if not clean_txt or self.is_processing:
             return
 
-        local_transcript = self._transcribe_local(pcm)
+        def _worker():
+            self.is_processing = True
+            if self.hud:
+                self.hud.push_state("thinking", 0.35, status_sub="THINKING • सोच रही हूँ...")
+            try:
+                self._handle_utterance(None, text_override=clean_txt)
+            finally:
+                self.is_processing = False
+                if self.hud:
+                    sub = "ACTIVE • बोलिए..." if time.time() < self.awake_until else "READY • सुनने के लिए तैयार — 'Dhaara' बोलें"
+                    self.hud.push_state("ready", 0.12, status_sub=sub)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _handle_utterance(self, pcm: Optional[np.ndarray], text_override: str = "") -> None:
+        is_text_mode = bool(text_override.strip())
+        if is_text_mode:
+            voice_score = 1.0
+            local_transcript = text_override.strip()
+        else:
+            if pcm is None or float(np.max(np.abs(pcm))) < 250.0:
+                return
+            voice_score = self.neural.score_speaker(pcm)
+            if self.neural.voice_samples >= 4 and voice_score < 0.42:
+                print(f"  [NEURAL VOICE REJECTED] score={voice_score:.2f}")
+                return
+            local_transcript = self._transcribe_local(pcm)
+
         data: Dict[str, Any] = {}
 
         if local_transcript and len(local_transcript) >= 2:
-            # Local echo shield & wake-word gate BEFORE calling any LLM (0 API calls!)
-            if self.last_reply:
-                t_words = set(local_transcript.lower().split())
-                r_words = set(self.last_reply.lower().split())
-                overlap = len(t_words & r_words) / max(1, len(t_words))
-                if local_transcript in self.last_reply or self.last_reply in local_transcript or (overlap >= 0.6 and time.time() - self.last_reply_time < 8.0):
+            if not is_text_mode:
+                # Local echo shield & wake-word gate BEFORE calling any LLM (0 API calls!)
+                if self.last_reply:
+                    t_words = set(local_transcript.lower().split())
+                    r_words = set(self.last_reply.lower().split())
+                    overlap = len(t_words & r_words) / max(1, len(t_words))
+                    if local_transcript in self.last_reply or self.last_reply in local_transcript or (overlap >= 0.6 and time.time() - self.last_reply_time < 8.0):
+                        return
+                has_wake_local = any(w in local_transcript.lower() for w in WAKE_WORDS)
+                if not has_wake_local and not self.pending_action:
+                    print(f"  [IGNORED — 'Dhaara' bolein] ({local_transcript})")
+                    if self.hud:
+                        self.hud.push_state("ready", 0.12, status_sub="IGNORED • 'Dhaara' बोलकर शुरू करें")
                     return
-            has_wake_local = any(w in local_transcript.lower() for w in WAKE_WORDS)
-            if not has_wake_local and not self.pending_action:
-                print(f"  [IGNORED — 'Dhaara' bolein] ({local_transcript})")
-                if self.hud:
-                    self.hud.push_state("standby", 0.0, status_sub="IGNORED • 'Dhaara' बोलकर शुरू करें")
-                return
 
             # Pending confirmation fast-path without any LLM call
             if self.pending_action and any(w in local_transcript.lower() for w in (CONFIRM_WORDS | CANCEL_WORDS)):
@@ -1091,18 +1117,18 @@ class AlexaVoiceAgent:
                 return
 
         lower_t = transcript.lower()
-        has_wake = any(w in lower_t for w in WAKE_WORDS)
-        # Strict Alexa-style wake word: ALWAYS require 'Dhaara' unless confirming a pending action
-        is_awake = bool(self.pending_action)
+        has_wake = is_text_mode or any(w in lower_t for w in WAKE_WORDS)
+        # Strict Alexa-style wake word: ALWAYS require 'Dhaara' unless typed or confirming a pending action
+        is_awake = is_text_mode or bool(self.pending_action)
         if not has_wake and not is_awake:
             print(f"  [IGNORED — 'Dhaara' bolein] ({transcript})")
             if self.hud:
-                self.hud.push_state("standby", 0.0, status_sub="IGNORED • 'Dhaara' बोलकर शुरू करें")
+                self.hud.push_state("ready", 0.12, status_sub="IGNORED • 'Dhaara' बोलकर शुरू करें")
             return
 
         self.awake_until = 0.0
         # Online-learn owner voiceprint & check neural semantic memory
-        if has_wake:
+        if has_wake and pcm is not None:
             self.neural.learn_owner_voice(pcm)
         recalled = self.neural.recall_fast_intent(transcript)
         if recalled and not data.get("live_query") and recalled.get("intent_type") == "music_control":
@@ -1367,8 +1393,8 @@ class AlexaVoiceAgent:
                                     finally:
                                         self.is_processing = False
                                         if self.hud:
-                                            sub = "ACTIVE • बोलिए..." if time.time() < self.awake_until else "STANDBY • 'Dhaara' बोलकर शुरू करें"
-                                            self.hud.push_state("standby", 0.0, status_sub=sub)
+                                            sub = "ACTIVE • बोलिए..." if time.time() < self.awake_until else "READY • सुनने के लिए तैयार — 'Dhaara' बोलें"
+                                            self.hud.push_state("ready", 0.12, status_sub=sub)
                                     while not audio_q.empty():
                                         audio_q.get_nowait()
                                 else:
@@ -1442,7 +1468,11 @@ if __name__ == "__main__":
         def _on_close():
             if agent_holder["agent"]:
                 agent_holder["agent"]._stop_requested = True
-        hud = DhaaraHUD(owner_name=args.owner, on_close=_on_close)
+        hud = DhaaraHUD(
+            owner_name=args.owner,
+            on_close=_on_close,
+            on_text_submit=lambda t: agent_holder["agent"].handle_text_input(t) if agent_holder["agent"] else None,
+        )
         agent = AlexaVoiceAgent(projs, owner_name=args.owner, hud=hud)
         agent_holder["agent"] = agent
         threading.Thread(target=agent.run, daemon=True).start()

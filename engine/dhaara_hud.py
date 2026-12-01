@@ -34,9 +34,15 @@ COMMANDS_HELP = (
 
 
 class DhaaraHUD:
-    def __init__(self, owner_name: str = "Pawan Joshi", on_close: Optional[Callable[[], None]] = None):
+    def __init__(
+        self,
+        owner_name: str = "Pawan Joshi",
+        on_close: Optional[Callable[[], None]] = None,
+        on_text_submit: Optional[Callable[[str], None]] = None,
+    ):
         self.owner_name = owner_name
         self.on_close = on_close
+        self.on_text_submit = on_text_submit
         self.ui_q: queue.Queue = queue.Queue()
 
         self.state = "standby"
@@ -141,7 +147,47 @@ class DhaaraHUD:
         )
         self.log_box.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 10))
 
+        # Bottom Robotic Chat Input Bar (for fast typed commands anytime)
+        chat_bar = tk.Frame(self.root, bg="#060d1f", height=48, highlightbackground="#0e7490", highlightthickness=1)
+        chat_bar.pack(fill=tk.X, side=tk.BOTTOM)
+        chat_bar.pack_propagate(False)
+
+        self.chat_entry = tk.Entry(
+            chat_bar,
+            bg="#0b1730",
+            fg="#f8fafc",
+            insertbackground="#22d3ee",
+            relief=tk.FLAT,
+            font=("Nirmala UI", 11),
+            bd=6,
+        )
+        self.chat_entry.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(10, 6), pady=7)
+        self.chat_entry.bind("<Return>", lambda _e: self._submit_chat())
+
+        self.send_btn = tk.Button(
+            chat_bar,
+            text="SEND ➤",
+            command=self._submit_chat,
+            fg="#030712",
+            bg="#22d3ee",
+            activebackground="#67e8f9",
+            activeforeground="#030712",
+            relief=tk.FLAT,
+            padx=14,
+            font=("Consolas", 10, "bold"),
+            cursor="hand2",
+        )
+        self.send_btn.pack(side=tk.RIGHT, padx=(0, 10), pady=7)
+
         self._animate()
+
+    def _submit_chat(self) -> None:
+        txt = (self.chat_entry.get() or "").strip()
+        if not txt:
+            return
+        self.chat_entry.delete(0, tk.END)
+        if self.on_text_submit:
+            self.on_text_submit(txt)
 
     def toggle_drawer(self) -> None:
         if self.drawer_open:
