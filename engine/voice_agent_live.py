@@ -884,7 +884,7 @@ class AlexaVoiceAgent:
             "3. IMPORTANT: Startup greeting 'नमस्ते' pehle hi ho chuki hai — ab kisi bhi jawab me 'नमस्ते' dobara MAT bolo. Seedha baat karo.\n"
             "4. NEVER say 'Done', 'ModuleNotFoundError', 'Traceback', file paths (A:\\...), .py file names, or module names in 'reply_hinglish'. Agar koi cheez na mile ya error aaye to pyaar se bolo: 'मुझे माफ़ कीजिए, यह अभी नहीं मिल पा रहा है। चलिए हम फिर से कोशिश करते हैं।'\n"
             "5. Jawab chhota aur engaging rakho (1-3 vaakya). Agar user Mausam/Weather, Share Market, India News, Instagram Trends, Music/Songs (90s/Bollywood/Artist/Mood), ya Music Control (pause/resume/stop/next/volume) maange to 'live_query' bharo!\n"
-            "6. MISSING TOOL AUTO-OFFER: Mausam (weather), Share Market (stock_price), India News (india_news), Gaane/Music (play_music/music_control), aur Web Search (web_search) PEHLE SE BUILT-IN HAIN — inke liye hamesha 'live_query' bharo aur KABHI 'install_live_tool' mat bhejna! Sirf kisi bilkul alag cheez (jaise Train PNR, Cricket Score API) ke liye hi 'install_live_tool' offer karo.\n"
+            "6. MISSING TOOL AUTO-OFFER: Mausam (weather), Share Market (stock_price), India News (india_news), Gaane/Music (play_music/music_control), aur Web Search (web_search) PEHLE SE BUILT-IN HAIN — inke liye hamesha 'live_query' bharo aur KABHI 'install_live_tool' mat bhejna! Normal GK/Science/History sawal (jaise Newton ke laws, kahani) ka jawab seedha 'reply_hinglish' me do. 'install_live_tool' SIRF tabhi bhejo jab user khud bole 'naya tool install karo'.\n"
             "7. SAFETY & CONFIRMATION GATE: Tum project ke core code files ko kabhi edit/delete nahi kar sakti. Sirf extensions/live tools ('install_live_tool'), YouTube video batch ('run_auto_publisher'), ya naya software project Antigravity se banwana ('build_with_antigravity') chala sakti ho, wo bhi pehle poochh kar: 'मैं यह काम करने वाली हूँ। क्या मैं आगे बढ़ूँ?'\n"
             "8. PROJECT BRAINSTORMING & ANTIGRAVITY HANDOFF: Jab user kisi naye software/app (E-Commerce, School Management, CRM, SaaS, etc.) ke plan, usefulness, pros & cons, ya marketing ideas par baat kare, to ek smart Product & Marketing Partner ki tarah Hindi me detail me discuss karo. Jab user final permission de ki 'Antigravity se project bana do', tabhi 'proposed_action' me type='build_with_antigravity' bhejo aur params me project_name, plan, usefulness, pros_cons, marketing_ideas, tech_stack bharo!\n"
             "9. Return STRICT JSON only:\n"
@@ -932,14 +932,32 @@ class AlexaVoiceAgent:
                 last_err = f"{model}: {exc}"
         raise RuntimeError(last_err)
 
-    def _transcribe_local(self, pcm: np.ndarray) -> str:
-        """Transcribe Hindi/Hinglish speech locally using faster-whisper base (fast, 0 Gemini quota)."""
+    def _load_whisper_model(self):
+        """Load cached faster-whisper small model on NVIDIA CUDA GPU (with automatic CPU fallback)."""
+        if hasattr(self, "_whisper_model") and self._whisper_model is not None:
+            return self._whisper_model
+        from faster_whisper import WhisperModel
         try:
-            if not hasattr(self, "_whisper_model") or self._whisper_model is None:
-                from faster_whisper import WhisperModel
-                self._whisper_model = WhisperModel("base", device="cpu", compute_type="int8")
-            audio_f32 = pcm.astype(np.float32) / 32768.0
-            segments, _ = self._whisper_model.transcribe(
+            m = WhisperModel("small", device="cuda", compute_type="float16")
+            # Verify CUDA runtime DLLs (e.g. cublas64_12.dll) actually work on a tiny silent frame
+            segs, _ = m.transcribe(np.zeros(4000, dtype=np.float32), beam_size=1, vad_filter=False)
+            list(segs)
+            self._whisper_model = m
+        except Exception:
+            self._whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
+        return self._whisper_model
+
+    def _transcribe_local(self, pcm: np.ndarray) -> str:
+        """Transcribe Hindi/Hinglish speech locally using normalized mic audio on GPU/CPU (0 Gemini quota)."""
+        try:
+            model = self._load_whisper_model()
+            audio_f32 = pcm.astype(np.float32)
+            peak = float(np.max(np.abs(audio_f32)))
+            if peak > 1.0:
+                audio_f32 = (audio_f32 / peak) * 0.85
+            else:
+                audio_f32 = audio_f32 / 32768.0
+            segments, _ = model.transcribe(
                 audio_f32,
                 language="hi",
                 beam_size=1,
@@ -1291,12 +1309,10 @@ class AlexaVoiceAgent:
             self.noise_floor = max(90.0, min(350.0, float(np.mean(calib)) * 4.5))
             speech_thresh = self.noise_floor
             print(f"  [MIC READY] Owner={self.owner_name} | Noise threshold={speech_thresh:.0f}.")
-            # Pre-warm local faster-whisper in background during greeting so zero delay on first command
+            # Pre-warm local faster-whisper on NVIDIA GPU in background during greeting
             def _prewarm_whisper():
                 try:
-                    if not hasattr(self, "_whisper_model") or self._whisper_model is None:
-                        from faster_whisper import WhisperModel
-                        self._whisper_model = WhisperModel("base", device="cpu", compute_type="int8")
+                    self._load_whisper_model()
                 except Exception:
                     pass
 
