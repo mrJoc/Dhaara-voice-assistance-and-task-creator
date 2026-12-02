@@ -13,6 +13,7 @@ Setup:
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -21,7 +22,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import requests
+import urllib3.util.connection as _urllib3_cn
 from dotenv import load_dotenv
+
+# Force IPv4 for Telegram Bot API (prevents WinError 10054 on IPv6-broken ISPs)
+_urllib3_cn.allowed_gai_family = lambda: socket.AF_INET
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE_DIR))
