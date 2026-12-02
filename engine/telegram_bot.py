@@ -118,33 +118,51 @@ def _latest_batch_files() -> Dict[str, Any]:
 
 
 def _ask_dhaara_text(prompt: str) -> str:
-    """Ask local Ollama gemma3:4b directly in natural Hinglish (0 Gemini quota)."""
+    """Ask local Ollama gemma3:4b (0 quota) with instant Gemini flash-lite fallback when GPU is busy."""
+    sys_msg = (
+        "Tum Dhaara ho — Pawan Joshi ji ki smart female AI assistant. "
+        "Hamesha aadar se 'आप' bolkar aam bol-chaal ki natural Hinglish me 2-4 vaakya me jawab do."
+    )
     try:
         r = requests.post(
             "http://localhost:11434/v1/chat/completions",
             json={
                 "model": "gemma3:4b",
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": (
-                            "Tum Dhaara ho — Pawan Joshi ji ki smart female AI assistant. "
-                            "Hamesha aadar se 'आप' bolkar aam bol-chaal ki natural Hinglish me 2-4 vaakya me jawab do."
-                        ),
-                    },
-                    {"role": "user", "content": prompt},
-                ],
+                "messages": [{"role": "system", "content": sys_msg}, {"role": "user", "content": prompt}],
                 "temperature": 0.55,
                 "max_tokens": 220,
                 "keep_alive": "30m",
             },
-            timeout=45,
+            timeout=20,
         )
         if r.status_code == 200:
-            return ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content", "").strip()
-    except Exception as exc:
-        return f"Ollama error: {exc}"
-    return "Abhi jawab nahi mil paya, kripya dobara try karein."
+            txt = ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content", "").strip()
+            if txt:
+                return txt
+    except Exception:
+        pass
+
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if api_key:
+        for model in ("gemini-3.1-flash-lite", "gemini-3.1-flash-lite-preview"):
+            try:
+                gr = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    params={"key": api_key},
+                    json={
+                        "systemInstruction": {"parts": [{"text": sys_msg}]},
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {"temperature": 0.55, "maxOutputTokens": 220},
+                    },
+                    timeout=15,
+                )
+                if gr.status_code == 200:
+                    txt = (gr.json().get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "") or "").strip()
+                    if txt:
+                        return txt
+            except Exception:
+                continue
+    return "Abhi GPU video render me vyast hai, kripya thodi der baad dobara poochein."
 
 
 def _run_publisher_async(chat_id: str, shorts: int, long_v: int, dry_run: bool) -> None:
