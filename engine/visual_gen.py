@@ -431,6 +431,28 @@ def _fetch_freevideobacks_motion(
     return False
 
 
+_DEITY_VISUAL_MAP = (
+    (("शिव", "महादेव", "भोलेनाथ", "शंकर", "shiva", "mahadev"), "Lord Shiva (Mahadev) with trishul, crescent moon and glowing divine aura"),
+    (("राम", "श्रीराम", "ram", "shri ram"), "Lord Shri Ram with bow, golden crown and radiant divine aura"),
+    (("कृष्ण", "श्रीकृष्ण", "कान्हा", "krishna", "kanha"), "Lord Shri Krishna with peacock feather, flute and glowing divine aura"),
+    (("विष्णु", "नारायण", "vishnu", "narayan"), "Lord Vishnu with Sudarshan Chakra, shankh and golden divine aura"),
+    (("हनुमान", "बजरंगबली", "hanuman", "bajrangbali"), "Lord Hanuman with golden gada and radiant divine aura"),
+    (("शनि", "शनिदेव", "shani", "shanidev"), "Lord Shani Dev seated majestically with cosmic Saturn aura"),
+    (("गणेश", "गणपति", "ganesh", "ganpati", "ganesha"), "Lord Ganesha with glowing divine aura"),
+    (("दुर्गा", "काली", "माता", "लक्ष्मी", "सरस्वती", "durga", "kali", "lakshmi", "saraswati"), "Hindu Goddess Devi Maa with radiant golden divine aura"),
+    (("ब्रह्मा", "brahma"), "Lord Brahma with lotus and glowing divine aura"),
+)
+
+
+def _enrich_deity_visual_prompt(prompt: str, script_text: str) -> str:
+    """When a deity name is spoken in script_text, ensure that exact Bhagwan is clearly shown in the scene."""
+    combined = f"{script_text or ''} {prompt or ''}".lower()
+    matched = [desc for keys, desc in _DEITY_VISUAL_MAP if any(k in combined for k in keys)]
+    if matched:
+        return f"divine radiant portrayal of {matched[0]} clearly visible in center frame, {prompt}"
+    return prompt
+
+
 def _fetch_script_matched_image(
     prompt: str,
     width: int,
@@ -441,6 +463,7 @@ def _fetch_script_matched_image(
     used_urls: Optional[Set[str]] = None,
     visual_style: str = "2d_animation",
 ) -> str:
+    prompt = _enrich_deity_visual_prompt(prompt, script_text)
     keywords = _extract_search_keywords(prompt, max_words=4)
     place_query = _extract_place_query(script_text, prompt)
     encoded_prompt = urllib.parse.quote(prompt, safe="")

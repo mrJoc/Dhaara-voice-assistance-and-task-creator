@@ -404,9 +404,7 @@ def _render_thumbnail_with_edge(
     background: {style['title_grad']};
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
-    -webkit-text-stroke: 3px rgba(0, 0, 0, 0.85);
-    paint-order: stroke fill;
-    filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 1)) drop-shadow(0 0 32px {style['glow']});
+    filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 2px #000) drop-shadow(0 8px 14px rgba(0, 0, 0, 1)) drop-shadow(0 0 28px {style['glow']});
   }}
   .badge {{
     display: inline-block;

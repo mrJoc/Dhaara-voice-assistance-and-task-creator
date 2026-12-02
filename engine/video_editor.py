@@ -407,6 +407,37 @@ def _burn_subtitles_ffmpeg(video_path: str, ass_path: str) -> None:
         os.remove(temp_out)
 
 
+def _make_end_card_frame(last_frame: np.ndarray, width: int, height: int) -> np.ndarray:
+    """Create a warm blurred 'Thanks for Watching!' end card over the final frame (no black screen)."""
+    from PIL import ImageDraw, ImageFilter, ImageFont
+    bg = Image.fromarray(last_frame).convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+    bg = bg.filter(ImageFilter.GaussianBlur(radius=14))
+    overlay = Image.new("RGBA", (width, height), (6, 10, 24, 155))
+    comp = Image.alpha_composite(bg.convert("RGBA"), overlay)
+    draw = ImageDraw.Draw(comp)
+
+    title_sz = 56 if height > width else 64
+    sub_sz = 30 if height > width else 34
+    try:
+        font_main = ImageFont.truetype(r"C:\Windows\Fonts\segoeuib.ttf", title_sz)
+        font_sub = ImageFont.truetype(r"C:\Windows\Fonts\segoeui.ttf", sub_sz)
+    except Exception:
+        font_main = ImageFont.load_default()
+        font_sub = font_main
+
+    main_txt = "Thanks for Watching!"
+    sub_txt = "Like  •  Share  •  Subscribe"
+    mb = draw.textbbox((0, 0), main_txt, font=font_main)
+    sb = draw.textbbox((0, 0), sub_txt, font=font_sub)
+    mw, mh = mb[2] - mb[0], mb[3] - mb[1]
+    sw, sh = sb[2] - sb[0], sb[3] - sb[1]
+    cy = height // 2 - 20
+    draw.text(((width - mw) // 2 + 2, cy - mh + 2), main_txt, font=font_main, fill=(0, 0, 0, 220))
+    draw.text(((width - mw) // 2, cy - mh), main_txt, font=font_main, fill=(255, 215, 0, 255))
+    draw.text(((width - sw) // 2, cy + 22), sub_txt, font=font_sub, fill=(241, 245, 249, 245))
+    return np.array(comp.convert("RGB"))
+
+
 def assemble_video(
     visual_paths: List[str],
     audio_paths: List[str],
@@ -495,21 +526,16 @@ def assemble_video(
                 pass
         voice_dur = float(final_clip.duration or total_duration)
         outro_path = get_outro_music_track()
-        outro_tail_sec = 3.0 if outro_path else 0.0
+        outro_tail_sec = 1.3
 
-        if outro_path:
-            try:
-                last_frame = final_clip.get_frame(max(0.0, voice_dur - 0.05))
-                tail_clip = _set_clip_duration(ImageClip(last_frame), outro_tail_sec)
-                if MOVIEPY_V2:
-                    tail_clip = tail_clip.with_effects([vfx.FadeOut(1.5)])
-                else:
-                    tail_clip = tail_clip.fx(vfx.fadeout, 1.5)
-                scene_clips.append(tail_clip)
-                final_clip = concatenate_videoclips([final_clip, tail_clip], method="compose")
-            except Exception:
-                outro_path = None
-                outro_tail_sec = 0.0
+        try:
+            last_frame = final_clip.get_frame(max(0.0, voice_dur - 0.05))
+            end_card_arr = _make_end_card_frame(last_frame, width, height)
+            tail_clip = _set_clip_duration(ImageClip(end_card_arr), outro_tail_sec)
+            scene_clips.append(tail_clip)
+            final_clip = concatenate_videoclips([final_clip, tail_clip], method="compose")
+        except Exception:
+            outro_tail_sec = 0.0
 
         if (bgm_path and float(bgm_volume) > 0.01) or outro_path:
             voice_only_wav = os.path.join(temp_dir, "_voice_full.wav")
