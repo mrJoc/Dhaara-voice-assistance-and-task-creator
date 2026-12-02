@@ -384,25 +384,28 @@ def _render_thumbnail_with_edge(
   }}
   .hook {{
     font-size: {hook_size};
-    font-weight: 900;
+    font-weight: 700;
     color: {style['hook_color']};
-    letter-spacing: 0.5px;
+    letter-spacing: 0;
     margin-bottom: 10px;
     white-space: nowrap;
     text-shadow: 0 5px 14px rgba(0,0,0,1), 0 0 8px rgba(0,0,0,0.9);
   }}
   .title {{
     font-size: {hero_size};
-    font-weight: 900;
-    line-height: 1.08;
+    font-weight: 700;
+    letter-spacing: 0;
+    line-height: 1.12;
     margin-bottom: 22px;
   }}
   .hero-line {{
     white-space: nowrap;
+    letter-spacing: 0;
     background: {style['title_grad']};
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
-    -webkit-text-stroke: 3px rgba(0, 0, 0, 0.80);
+    -webkit-text-stroke: 3px rgba(0, 0, 0, 0.85);
+    paint-order: stroke fill;
     filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 1)) drop-shadow(0 0 32px {style['glow']});
   }}
   .badge {{
