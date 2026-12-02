@@ -1059,11 +1059,12 @@ class AlexaVoiceAgent:
                     json={
                         "model": ol_model,
                         "messages": msgs,
-                        "temperature": 0.55,
-                        "keep_alive": "15m",
+                        "temperature": 0.50,
+                        "max_tokens": 180,
+                        "keep_alive": "30m",
                         "response_format": {"type": "json_object"},
                     },
-                    timeout=60,
+                    timeout=45,
                 )
                 if resp.status_code != 200:
                     last_err = f"{ol_model} HTTP {resp.status_code}"
@@ -1448,10 +1449,18 @@ class AlexaVoiceAgent:
             self.noise_floor = max(90.0, min(350.0, float(np.mean(calib)) * 4.5))
             speech_thresh = self.noise_floor
             print(f"  [MIC READY] Owner={self.owner_name} | Noise threshold={speech_thresh:.0f}.")
-            # Pre-warm local faster-whisper on NVIDIA GPU in background during greeting
+            # Pre-warm local faster-whisper & Ollama gemma3:4b in background during greeting
             def _prewarm_whisper():
                 try:
                     self._load_whisper_model()
+                except Exception:
+                    pass
+                try:
+                    requests.post(
+                        "http://localhost:11434/api/generate",
+                        json={"model": "gemma3:4b", "prompt": "", "keep_alive": "30m"},
+                        timeout=20,
+                    )
                 except Exception:
                     pass
 
